@@ -1,6 +1,6 @@
 const express = require("express");
-const { login } = require("../controllers/authController");
-const { loginValidation } = require("../middleware/validationMiddleware");
+const { login, signup } = require("../controllers/authController");
+const { loginValidation, signupValidation } = require("../middleware/validationMiddleware");
 const { loginRateLimiter } = require("../middleware/rateLimitMiddleware");
 
 const router = express.Router();
@@ -11,5 +11,7 @@ router.post(
   loginValidation,
   login
 );
+
+router.post("/signup", signupValidation, signup);
 
 module.exports = router;

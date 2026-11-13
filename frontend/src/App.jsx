@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import ProtectedRoute from "./components/protectedRoute";
 import Sidebar from "./components/Sidebar";
 import Login from "./pages/Login";
+import Signup from "./pages/Signup";
 import Dashboard from "./pages/Dashboard";
 import DisasterMap from "./pages/DisasterMap";
 import Incidents from "./pages/Incidents";
@@ -15,7 +16,7 @@ import RoleProtectedRoute from "./components/RoleProtectedRoute";
 
 function AppContent() {
   const location = useLocation();
-  const isLoginPage = location.pathname === "/login";
+  const isLoginPage = ["/login", "/signup"].includes(location.pathname);
 
   return (
     <div className={isLoginPage ? "app-shell login-shell" : "app-shell"}>
@@ -24,6 +25,7 @@ function AppContent() {
       <main className="flex-1">
           <Routes>
             <Route path="/login" element={<Login />} />
+            <Route path="/signup" element={<Signup />} />
 
             <Route element={<ProtectedRoute />}>
               <Route element={<RoleProtectedRoute />}>
