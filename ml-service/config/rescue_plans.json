@@ -1,0 +1,225 @@
+{
+  "plans": {
+    "destroyed": {
+      "flood": {
+        "rule_id": "RP-DESTROYED-FLOOD",
+        "priority": "critical",
+        "recommended_units": ["Heavy Rescue Team", "Inflatable Rescue Boat", "Mobile Medical Unit"],
+        "equipment": ["Swift-water rescue gear", "Sonar/thermal search", "High-capacity dewatering pumps", "Life rafts"],
+        "actions": [
+          "Establish floodwater perimeter and halt civilian vehicle entry",
+          "Deploy swift-water boat crews for rooftop and trapped-occupant extraction",
+          "Triage rescued casualties at nearest dry staging point",
+          "Coordinate shelter transfer and utility shutoff"
+        ],
+        "response_window_minutes": 15,
+        "summary": "Destroyed structures in active flood zone require immediate boat-assisted heavy rescue and trauma triage."
+      },
+      "fire": {
+        "rule_id": "RP-DESTROYED-FIRE",
+        "priority": "critical",
+        "recommended_units": ["Fire Suppression Engine", "Heavy Urban Search & Rescue", "Hazmat Team", "Ambulance Unit"],
+        "equipment": ["Aerial ladder/foam tender", "Thermal imaging cameras", "SCBA breathing apparatus", "Burn trauma kits"],
+        "actions": [
+          "Establish downwind evacuation buffer and isolate gas/power lines",
+          "Suppress active hotspots before structural void entry",
+          "Conduct thermal sweep for survivors in collapsed perimeter",
+          "Transfer smoke-inhalation and burn casualties to trauma center"
+        ],
+        "response_window_minutes": 10,
+        "summary": "Destroyed structures with fire hazard require combined suppression, hazmat isolation, and USAR extraction."
+      },
+      "structural": {
+        "rule_id": "RP-DESTROYED-STRUCTURAL",
+        "priority": "critical",
+        "recommended_units": ["Heavy USAR Team", "Structural Engineer", "K9 Search Unit", "Ambulance Unit"],
+        "equipment": ["Hydraulic shoring/jacks", "Acoustic listening devices", "Concrete cutting saws", "Heavy crane support"],
+        "actions": [
+          "Secure collapse exclusion zone and clear access for heavy equipment",
+          "Perform void-space acoustic and K9 search before debris removal",
+          "Stabilize adjacent unstable walls prior to extrication",
+          "Provide crush-syndrome medical care during extraction"
+        ],
+        "response_window_minutes": 15,
+        "summary": "Total structural collapse requires heavy USAR extrication, shoring, and continuous secondary-collapse monitoring."
+      },
+      "unknown": {
+        "rule_id": "RP-DESTROYED-UNKNOWN",
+        "priority": "critical",
+        "recommended_units": ["Heavy Rescue Team", "Reconnaissance Assessment Team", "Mobile Medical Unit"],
+        "equipment": ["Multi-gas detectors", "Thermal cameras", "UAV aerial recon", "Trauma stabilization kits"],
+        "actions": [
+          "Establish precautionary 100m exclusion perimeter",
+          "Run multi-hazard recon (structural, electrical, flood, hazmat) before entry",
+          "Stage medical triage and heavy rescue assets at safe upwind access",
+          "Update hazard classification once ground team confirms conditions"
+        ],
+        "response_window_minutes": 15,
+        "summary": "Destroyed zone with unconfirmed hazard requires immediate multi-hazard recon alongside heavy rescue staging."
+      }
+    },
+    "major-damage": {
+      "flood": {
+        "rule_id": "RP-MAJOR-FLOOD",
+        "priority": "high",
+        "recommended_units": ["Water Rescue Team", "High-Clearance Evacuation Truck", "Medical Triage Team"],
+        "equipment": ["Inflatable dinghies", "Portable flood barriers", "Emergency generators", "Water purification kits"],
+        "actions": [
+          "Evacuate ground-floor and basement occupants from compromised buildings",
+          "Mark submerged road segments as restricted for standard vehicles",
+          "Shut off local electrical substations to prevent electrocution",
+          "Route evacuees to designated elevated shelters"
+        ],
+        "response_window_minutes": 25,
+        "summary": "Major flood-damaged structures require high-clearance evacuation and electrical hazard isolation."
+      },
+      "fire": {
+        "rule_id": "RP-MAJOR-FIRE",
+        "priority": "high",
+        "recommended_units": ["Fire Engine Company", "Search & Rescue Squad", "Medical Support Unit"],
+        "equipment": ["High-pressure hose lines", "Ventilation fans", "Thermal scanners", "Oxygen resuscitation kits"],
+        "actions": [
+          "Contain fire spread to adjacent unaffected structures",
+          "Evacuate occupants via protected stairwells or aerial ladders",
+          "Check structural load-bearing integrity post-knockdown",
+          "Monitor air quality and flare-up hotspots"
+        ],
+        "response_window_minutes": 20,
+        "summary": "Major fire damage requires containment, assisted evacuation, and post-suppression structural check."
+      },
+      "structural": {
+        "rule_id": "RP-MAJOR-STRUCTURAL",
+        "priority": "high",
+        "recommended_units": ["USAR Light/Medium Team", "Structural Engineering Team", "Medical Unit"],
+        "equipment": ["Timber/hydraulic shoring", "Crack monitors", "Barricade tape", "Extrication hand tools"],
+        "actions": [
+          "Restrict entry to non-essential personnel and evacuate occupants",
+          "Assess load-bearing columns, shear walls, and stairwell safety",
+          "Install temporary shoring where immediate rescue entry is needed",
+          "Tag structure red/unsafe until full engineering clearance"
+        ],
+        "response_window_minutes": 30,
+        "summary": "Major structural damage poses high collapse risk; evacuate, shore critical paths, and restrict access."
+      },
+      "unknown": {
+        "rule_id": "RP-MAJOR-UNKNOWN",
+        "priority": "high",
+        "recommended_units": ["Rapid Assessment Team", "Rescue Squad", "Medical Unit"],
+        "equipment": ["Hazard detection meters", "Portable lighting", "First-aid trauma kits", "Evacuation stretchers"],
+        "actions": [
+          "Deploy rapid assessment team to identify active secondary hazards",
+          "Initiate precautionary evacuation of heavily damaged structures",
+          "Identify safe alternate access routes for incoming response vehicles",
+          "Re-classify hazard type for specialized unit dispatch"
+        ],
+        "response_window_minutes": 25,
+        "summary": "Major damage with unknown hazard requires rapid ground verification and precautionary evacuation."
+      }
+    },
+    "minor-damage": {
+      "flood": {
+        "rule_id": "RP-MINOR-FLOOD",
+        "priority": "medium",
+        "recommended_units": ["Municipal Drainage & Pump Crew", "Relief Support Team"],
+        "equipment": ["Submersible pumps", "Sandbags", "Moisture/electrical testers"],
+        "actions": [
+          "Clear storm drains and deploy portable dewatering pumps",
+          "Inspect ground-floor electrical panels before restoring power",
+          "Provide potable water and hygiene kits to affected households"
+        ],
+        "response_window_minutes": 60,
+        "summary": "Minor flood impact can be mitigated with localized pumping, utility checks, and relief supplies."
+      },
+      "fire": {
+        "rule_id": "RP-MINOR-FIRE",
+        "priority": "medium",
+        "recommended_units": ["Fire Inspection Unit", "Paramedic Team"],
+        "equipment": ["Thermal hotspot camera", "CO/smoke monitors", "Ventilation blowers"],
+        "actions": [
+          "Verify complete extinguishment and check hidden wall cavities",
+          "Ventilate smoke-affected rooms and test CO levels",
+          "Assess minor burn or smoke-exposure cases on site"
+        ],
+        "response_window_minutes": 45,
+        "summary": "Minor fire damage requires hotspot verification, ventilation, and basic medical screening."
+      },
+      "structural": {
+        "rule_id": "RP-MINOR-STRUCTURAL",
+        "priority": "medium",
+        "recommended_units": ["Building Safety Inspector", "Civil Engineering Support"],
+        "equipment": ["Laser levels", "Crack gauges", "Safety signage"],
+        "actions": [
+          "Document non-structural cracks, facade spalling, and roof damage",
+          "Cordon off falling-debris zones near parapets and windows",
+          "Schedule follow-up structural certification"
+        ],
+        "response_window_minutes": 90,
+        "summary": "Minor structural damage requires safety inspection, debris cordoning, and scheduled repair."
+      },
+      "unknown": {
+        "rule_id": "RP-MINOR-UNKNOWN",
+        "priority": "medium",
+        "recommended_units": ["Field Assessment Officer", "Community Relief Team"],
+        "equipment": ["Inspection checklist tablet", "Basic first-aid kit", "Warning cones"],
+        "actions": [
+          "Conduct visual walkthrough to confirm no hidden hazards exist",
+          "Record affected household count and basic relief needs",
+          "Keep area on active monitoring roster"
+        ],
+        "response_window_minutes": 60,
+        "summary": "Minor damage with unknown hazard requires visual field verification and routine relief support."
+      }
+    },
+    "no-damage": {
+      "flood": {
+        "rule_id": "RP-NONE-FLOOD",
+        "priority": "low",
+        "recommended_units": ["Monitoring Patrol", "Logistics Staging Team"],
+        "equipment": ["Water-level gauges", "Sandbag reserve"],
+        "actions": [
+          "Verify access roads remain passable for neighboring flood zones",
+          "Consider facility as dry staging or temporary relief shelter",
+          "Monitor upstream water-level alerts"
+        ],
+        "response_window_minutes": 120,
+        "summary": "No structural flood damage detected; suitable for staging and corridor monitoring."
+      },
+      "fire": {
+        "rule_id": "RP-NONE-FIRE",
+        "priority": "low",
+        "recommended_units": ["Fire Watch Patrol"],
+        "equipment": ["Portable extinguishers", "Radio comms"],
+        "actions": [
+          "Maintain ember watch if adjacent sectors have active fire",
+          "Keep fire hydrants and access lanes clear"
+        ],
+        "response_window_minutes": 120,
+        "summary": "No fire damage detected; maintain perimeter ember watch and clear hydrant access."
+      },
+      "structural": {
+        "rule_id": "RP-NONE-STRUCTURAL",
+        "priority": "low",
+        "recommended_units": ["Standby Civil Monitor"],
+        "equipment": ["Digital reporting device"],
+        "actions": [
+          "Log building cluster as cleared and safe for shelter or staging",
+          "No immediate engineering deployment required"
+        ],
+        "response_window_minutes": 180,
+        "summary": "No structural damage detected; zone cleared for staging or normal occupancy."
+      },
+      "unknown": {
+        "rule_id": "RP-NONE-UNKNOWN",
+        "priority": "low",
+        "recommended_units": ["Remote Monitoring Cell"],
+        "equipment": ["Satellite/telemetry feed"],
+        "actions": [
+          "Maintain passive monitoring and re-run analysis if new imagery arrives",
+          "No active dispatch required unless ground reports escalate"
+        ],
+        "response_window_minutes": 180,
+        "summary": "No visible damage detected; keep under passive monitoring."
+      }
+    }
+  }
+}

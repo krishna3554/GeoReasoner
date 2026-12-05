@@ -109,3 +109,30 @@ export const createResourceAssignment = async (assignment) => {
 
   return data;
 };
+
+export const getAllAssignments = async () => {
+  const response = await fetch("http://localhost:5000/api/resource-assignments", {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to fetch assignments");
+  }
+  return data;
+};
+
+export const autoAllocateResources = async (payload = {}) => {
+  const response = await fetch(
+    "http://localhost:5000/api/resource-assignments/auto-allocate",
+    {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to compute optimal resource allocation");
+  }
+  return data;
+};

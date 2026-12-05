@@ -1,0 +1,91 @@
+const pool = require("./database");
+
+let initialized = false;
+
+async function ensureMlTables() {
+  if (initialized) return;
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS damage_analyses (
+      id SERIAL PRIMARY KEY,
+      analysis_code VARCHAR(32) UNIQUE NOT NULL,
+      title TEXT NOT NULL,
+      location TEXT NOT NULL,
+      hazard_type VARCHAR(32) NOT NULL DEFAULT 'unknown',
+      bbox JSONB NOT NULL,
+      pre_image_url TEXT,
+      post_image_url TEXT,
+      geojson JSONB NOT NULL,
+      summary JSONB NOT NULL,
+      rescue_plan JSONB,
+      dominant_damage_class VARCHAR(32) NOT NULL,
+      confidence NUMERIC(5, 4) NOT NULL,
+      certainty VARCHAR(16) NOT NULL,
+      buildings_count INTEGER NOT NULL DEFAULT 0,
+      affected_people INTEGER NOT NULL DEFAULT 0,
+      incident_id TEXT NULL,
+      created_by TEXT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS route_plans (
+      id SERIAL PRIMARY KEY,
+      route_code VARCHAR(32) UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      source TEXT NOT NULL,
+      destination TEXT NOT NULL,
+      start_lat DOUBLE PRECISION NOT NULL,
+      start_lon DOUBLE PRECISION NOT NULL,
+      end_lat DOUBLE PRECISION NOT NULL,
+      end_lon DOUBLE PRECISION NOT NULL,
+      distance_km DOUBLE PRECISION,
+      eta_minutes INTEGER,
+      status VARCHAR(32) NOT NULL DEFAULT 'Active',
+      priority VARCHAR(32) NOT NULL DEFAULT 'High',
+      road_status VARCHAR(32) NOT NULL DEFAULT 'Clear',
+      certainty VARCHAR(16) NOT NULL DEFAULT 'unknown',
+      confidence NUMERIC(5, 4) NOT NULL DEFAULT 0,
+      algorithm VARCHAR(32) NOT NULL DEFAULT 'astar',
+      coordinates JSONB NOT NULL DEFAULT '[]'::jsonb,
+      geojson JSONB,
+      description TEXT,
+      recommendation TEXT,
+      incident_id TEXT NULL,
+      created_by TEXT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS allocation_runs (
+      id SERIAL PRIMARY KEY,
+      solver_used VARCHAR(64) NOT NULL,
+      assignments JSONB NOT NULL,
+      unassigned_incidents JSONB NOT NULL DEFAULT '[]'::jsonb,
+      total_distance_km DOUBLE PRECISION NOT NULL DEFAULT 0,
+      certainty VARCHAR(16) NOT NULL DEFAULT 'unknown',
+      confidence NUMERIC(5, 4) NOT NULL DEFAULT 0,
+      applied BOOLEAN NOT NULL DEFAULT FALSE,
+      created_by TEXT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  // Safely add certainty/confidence columns to resource_assignments if table exists
+  try {
+    await pool.query(`
+      ALTER TABLE resource_assignments
+      ADD COLUMN IF NOT EXISTS certainty VARCHAR(16),
+      ADD COLUMN IF NOT EXISTS confidence NUMERIC(5, 4);
+    `);
+  } catch (err) {
+    // Ignore if resource_assignments doesn't exist yet in partial setups
+  }
+
+  initialized = true;
+}
+
+module.exports = { ensureMlTables };
