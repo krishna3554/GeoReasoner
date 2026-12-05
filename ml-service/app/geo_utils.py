@@ -89,7 +89,8 @@ def fetch_aoi_features(
     osm_error: str | None = None
 
     try:
-        ox.settings.requests_timeout = 10
+        ox.settings.requests_timeout = 8
+        ox.settings.timeout = 8
         ox.settings.overpass_rate_limit = False
         gdf = ox.features_from_bbox(bbox=bounds, tags={"building": True})
 

@@ -91,7 +91,8 @@ def get_road_graph(bbox: Tuple[float, float, float, float]) -> nx.MultiDiGraph:
     if cache_key in _GRAPH_CACHE:
         return _GRAPH_CACHE[cache_key]
 
-    ox.settings.requests_timeout = 10
+    ox.settings.requests_timeout = 8
+    ox.settings.timeout = 8
     ox.settings.overpass_rate_limit = False
     graph = ox.graph_from_bbox(bbox=bbox, network_type="drive", simplify=True)
     if len(_GRAPH_CACHE) >= 24:
@@ -197,7 +198,7 @@ def build_weighted_digraph(
 
 def default_bbox_for_points(
     points: List[Tuple[float, float]],
-    pad_deg: float = 0.015,
+    pad_deg: float = 0.006,
 ) -> Tuple[float, float, float, float]:
     lats = [p[0] for p in points]
     lons = [p[1] for p in points]
