@@ -10,6 +10,7 @@ const resourceRoutes = require("./routes/resourceRoutes");
 const resourceAssignmentRoutes = require("./routes/resourceAssignmentRoutes");
 const damageAnalysisRoutes = require("./routes/damageAnalysisRoutes");
 const routeRoutes = require("./routes/routeRoutes");
+const mlRoutes = require("./routes/mlRoutes");
 const { ensureMlTables } = require("./config/initMlTables");
 
 
@@ -40,6 +41,7 @@ app.use(
 );
 app.use("/api/damage-analysis", damageAnalysisRoutes);
 app.use("/api/routes", routeRoutes);
+app.use("/api/ml", mlRoutes);
 
 ensureMlTables().catch((err) => {
   console.warn("Deferred ML table initialization:", err.message);
