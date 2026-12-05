@@ -22,9 +22,12 @@ import {
   createResource as createResourceAPI,
   getResourceAssignments,
   createResourceAssignment,
+  getAllAssignments,
+  autoAllocateResources,
 } from "../api/resources";
 
 import { getIncidents } from "../api/incidents";
+import { getCertaintyMeta } from "../utils/certainty";
 
 function Glass({ children, className = "" }) {
   return (
@@ -125,6 +128,11 @@ export default function Resources() {
   const [newLocation, setNewLocation] = useState("");
   const [newQuantity, setNewQuantity] = useState("");
 
+  const [showAllocateModal, setShowAllocateModal] = useState(false);
+  const [allocating, setAllocating] = useState(false);
+  const [allocationResult, setAllocationResult] = useState(null);
+  const [allocationError, setAllocationError] = useState("");
+
   const openResourceDetails = async (resource) => {
     try {
       setSelectedResource({
@@ -194,37 +202,96 @@ export default function Resources() {
     }
   };
 
+  const fetchFormattedResources = async () => {
+    const [data, allAssignments] = await Promise.all([
+      getResources(),
+      getAllAssignments().catch(() => []),
+    ]);
+
+    const certMap = {};
+    for (const a of allAssignments || []) {
+      if (a.certainty && !certMap[a.resource_id]) {
+        certMap[a.resource_id] = a.certainty;
+      }
+    }
+
+    return data.map((resource) => ({
+      ...resource,
+      id: resource.resource_code,
+      resourceUuid: resource.id,
+      capacity: `${resource.quantity} units`,
+      certainty: resource.certainty || certMap[resource.id] || null,
+    }));
+  };
+
+  const loadAllResourceData = async () => {
+    try {
+      setLoading(true);
+      setError("");
+      const formattedResources = await fetchFormattedResources();
+      setResources(formattedResources);
+    } catch (err) {
+      console.error("Failed to load resources:", err);
+      setError(err.message || "Failed to load resources");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    const loadResources = async () => {
+    let active = true;
+    const init = async () => {
       try {
-        setLoading(true);
-        setError("");
-
-        const data = await getResources();
-
-        const formattedResources = data.map((resource) => ({
-          ...resource,
-
-          // Display ID
-          id: resource.resource_code,
-
-          // Database UUID used by assignment API
-          resourceUuid: resource.id,
-
-          capacity: `${resource.quantity} units`,
-        }));
-
-        setResources(formattedResources);
+        const formattedResources = await fetchFormattedResources();
+        if (active) {
+          setResources(formattedResources);
+        }
       } catch (err) {
         console.error("Failed to load resources:", err);
-        setError(err.message || "Failed to load resources");
+        if (active) {
+          setError(err.message || "Failed to load resources");
+        }
       } finally {
-        setLoading(false);
+        if (active) {
+          setLoading(false);
+        }
       }
     };
-
-    loadResources();
+    init();
+    return () => {
+      active = false;
+    };
   }, []);
+
+  const handlePreviewAutoAllocate = async () => {
+    setShowAllocateModal(true);
+    setAllocating(true);
+    setAllocationError("");
+    try {
+      const result = await autoAllocateResources({ apply: false });
+      setAllocationResult(result);
+    } catch (err) {
+      console.error("Auto-allocate error:", err);
+      setAllocationError(err.message || "Failed to compute allocation");
+    } finally {
+      setAllocating(false);
+    }
+  };
+
+  const handleApplyAutoAllocate = async () => {
+    setAllocating(true);
+    setAllocationError("");
+    try {
+      const result = await autoAllocateResources({ apply: true });
+      setAllocationResult(result);
+      await loadAllResourceData();
+    } catch (err) {
+      console.error("Apply auto-allocate error:", err);
+      setAllocationError(err.message || "Failed to apply allocation");
+    } finally {
+      setAllocating(false);
+    }
+  };
 
   useEffect(() => {
     const loadIncidents = async () => {
@@ -625,6 +692,13 @@ export default function Resources() {
             </div>
 
             <button
+              onClick={handlePreviewAutoAllocate}
+              className="flex h-11 items-center gap-2 rounded-lg border border-cyan-400/20 bg-cyan-400/5 px-4 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-400/10"
+            >
+              Auto-Allocate
+            </button>
+
+            <button
               onClick={() =>
                 setShowCreate(true)
               }
@@ -674,10 +748,16 @@ export default function Resources() {
                       )
                     : 0;
 
+                const certMeta = resource.certainty
+                  ? getCertaintyMeta(resource.certainty)
+                  : null;
+
                 return (
                   <div
                     key={resource.id}
-                    className="group flex items-center gap-5 px-5 py-4 transition hover:bg-cyan-400/[0.025]"
+                    className={`group flex items-center gap-5 px-5 py-4 transition hover:bg-cyan-400/[0.025] ${
+                      certMeta ? certMeta.cardClass : ""
+                    }`}
                   >
                     {/* ICON */}
 
@@ -702,6 +782,12 @@ export default function Resources() {
                         >
                           {resource.status}
                         </span>
+
+                        {certMeta && (
+                          <span className={certMeta.badgeClass}>
+                            {certMeta.label}
+                          </span>
+                        )}
                       </div>
 
                       <div className="mt-2 flex items-center gap-4 text-xs text-slate-500">
@@ -1038,38 +1124,52 @@ export default function Resources() {
                   </div>
 
                   <div className="space-y-3">
-                    {selectedResource.assignments.map((assignment) => (
-                      <div
-                        key={assignment.id}
-                        className="rounded-lg border border-slate-700/50 bg-[#071522] p-4"
-                      >
-                        <div className="flex items-start justify-between gap-4">
-                          <div>
-                            <div className="text-sm font-semibold text-slate-200">
-                              {assignment.incident_code}
+                    {selectedResource.assignments.map((assignment) => {
+                      const assignCert = assignment.certainty
+                        ? getCertaintyMeta(assignment.certainty, assignment.confidence)
+                        : null;
+                      return (
+                        <div
+                          key={assignment.id}
+                          className={`rounded-lg border border-slate-700/50 bg-[#071522] p-4 ${
+                            assignCert ? assignCert.cardClass : ""
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-4">
+                            <div>
+                              <div className="text-sm font-semibold text-slate-200">
+                                {assignment.incident_code}
+                              </div>
+
+                              <div className="mt-1 text-xs text-slate-500">
+                                {assignment.incident_title}
+                              </div>
                             </div>
 
-                            <div className="mt-1 text-xs text-slate-500">
-                              {assignment.incident_title}
+                            <div className="flex items-center gap-2">
+                              {assignCert && (
+                                <span className={assignCert.badgeClass}>
+                                  {assignCert.label}
+                                </span>
+                              )}
+                              <span className="rounded-md border border-cyan-400/20 bg-cyan-400/10 px-2 py-1 text-[10px] font-semibold text-cyan-400">
+                                {assignment.status}
+                              </span>
                             </div>
                           </div>
 
-                          <span className="rounded-md border border-cyan-400/20 bg-cyan-400/10 px-2 py-1 text-[10px] font-semibold text-cyan-400">
-                            {assignment.status}
-                          </span>
-                        </div>
+                          <div className="mt-3 flex items-center justify-between text-xs">
+                            <span className="text-slate-500">
+                              Quantity
+                            </span>
 
-                        <div className="mt-3 flex items-center justify-between text-xs">
-                          <span className="text-slate-500">
-                            Quantity
-                          </span>
-
-                          <span className="font-semibold text-slate-300">
-                            {assignment.quantity}
-                          </span>
+                            <span className="font-semibold text-slate-300">
+                              {assignment.quantity}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1294,6 +1394,120 @@ export default function Resources() {
                 <Plus size={15} />
                 Add Resource
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================
+          AUTO-ALLOCATE MODAL
+      ========================= */}
+
+      {showAllocateModal && (
+        <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] p-6 shadow-[0_0_70px_#22d3ee12]">
+            <div className="mb-4 flex items-start justify-between">
+              <div>
+                <div className="mb-1 text-[10px] font-semibold tracking-[0.25em] text-cyan-400">
+                  OPTIMAL DISPATCH · HUNGARIAN / OR-TOOLS VRP
+                </div>
+                <h2 className="text-xl font-semibold">Automated Resource Allocation</h2>
+              </div>
+              <button
+                onClick={() => setShowAllocateModal(false)}
+                className="text-slate-500 hover:text-slate-200"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {allocationError && (
+              <div className="mb-4 rounded-lg border border-red-400/30 bg-red-500/10 p-3 text-xs text-red-400">
+                {allocationError}
+              </div>
+            )}
+
+            {allocating && !allocationResult ? (
+              <div className="py-12 text-center text-sm text-slate-400">
+                Computing optimal unit-to-incident assignments...
+              </div>
+            ) : allocationResult ? (
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="rounded-lg border border-white/10 p-3">
+                    <div className="text-[9px] uppercase text-slate-500">Solver</div>
+                    <div className="mt-1 text-xs font-semibold">{allocationResult.solver_used}</div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 p-3">
+                    <div className="text-[9px] uppercase text-slate-500">Total Distance</div>
+                    <div className="mt-1 text-xs font-semibold">
+                      {allocationResult.total_distance_km} km
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 p-3">
+                    <div className="text-[9px] uppercase text-slate-500">Plan Certainty</div>
+                    <div className="mt-1">
+                      <span
+                        className={
+                          getCertaintyMeta(allocationResult.certainty, allocationResult.confidence)
+                            .badgeClass
+                        }
+                      >
+                        {allocationResult.certainty}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {(allocationResult.assignments || []).map((a, idx) => {
+                    const meta = getCertaintyMeta(a.certainty, a.confidence);
+                    return (
+                      <div
+                        key={`${a.unit_id}-${a.incident_id}-${idx}`}
+                        className={`rounded-xl border border-white/10 p-3 ${meta.cardClass}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-sm font-semibold">
+                            {a.unit_name} → {a.incident_title}
+                          </div>
+                          <span className={meta.badgeClass}>{meta.label}</span>
+                        </div>
+                        <div className="mt-1 flex gap-4 text-xs text-slate-500">
+                          <span>Distance: {a.route_distance_km} km</span>
+                          <span>ETA: {a.eta_minutes} min</span>
+                          <span>Stop #{a.stop_order}</span>
+                          <span>Road: {a.road_status}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {(allocationResult.assignments || []).length === 0 && (
+                    <p className="py-6 text-center text-xs text-slate-500">
+                      No available units or active incidents found to allocate.
+                    </p>
+                  )}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="mt-5 flex justify-end gap-2 border-t border-white/10 pt-4">
+              <button
+                onClick={() => setShowAllocateModal(false)}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-400"
+              >
+                Close
+              </button>
+              {allocationResult?.assignments?.length > 0 && !allocationResult.applied && (
+                <button
+                  onClick={handleApplyAutoAllocate}
+                  disabled={allocating}
+                  className="rounded-lg bg-cyan-400 px-5 py-2 text-xs font-semibold text-[#021018] hover:bg-cyan-300 disabled:opacity-50"
+                >
+                  {allocating ? "Applying..." : "Apply & Dispatch"}
+                </button>
+              )}
             </div>
           </div>
         </div>

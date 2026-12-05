@@ -8,6 +8,8 @@ const {
   getResourceAssignments,
   createAssignment,
   updateAssignment,
+  autoAllocate,
+  getAllocationRuns,
 } = require("../controllers/resourceAssignmentController");
 
 const router = express.Router();
@@ -17,6 +19,25 @@ router.get(
   "/",
   authenticateToken,
   getAssignments
+);
+
+// Get optimal allocation history
+router.get(
+  "/allocations",
+  authenticateToken,
+  getAllocationRuns
+);
+
+// Optimal allocation via FastAPI /allocate (SciPy Hungarian / OR-Tools VRP)
+router.post(
+  "/auto-allocate",
+  authenticateToken,
+  authorizeRoles(
+    "ADMIN",
+    "INCIDENT_COMMANDER",
+    "RESPONSE_TEAM"
+  ),
+  autoAllocate
 );
 
 // Get assignments for a specific resource
