@@ -4,9 +4,17 @@ async function parseMlError(response) {
   const text = await response.text();
   try {
     const parsed = JSON.parse(text);
-    return parsed.detail || parsed.message || text;
+    const rawDetail = parsed.detail !== undefined ? parsed.detail : parsed.message;
+    const message =
+      typeof rawDetail === "string"
+        ? rawDetail
+        : rawDetail?.message || text || `ML service responded with status ${response.status}`;
+    return { message, detail: rawDetail };
   } catch {
-    return text || `ML service responded with status ${response.status}`;
+    return {
+      message: text || `ML service responded with status ${response.status}`,
+      detail: text,
+    };
   }
 }
 
@@ -18,9 +26,10 @@ async function callMlJson(path, body, method = "POST") {
   });
 
   if (!response.ok) {
-    const msg = await parseMlError(response);
-    const err = new Error(msg);
+    const { message, detail } = await parseMlError(response);
+    const err = new Error(message);
     err.status = response.status;
+    err.detail = detail;
     throw err;
   }
 
@@ -34,9 +43,10 @@ async function callMlMultipart(path, formData) {
   });
 
   if (!response.ok) {
-    const msg = await parseMlError(response);
-    const err = new Error(msg);
+    const { message, detail } = await parseMlError(response);
+    const err = new Error(message);
     err.status = response.status;
+    err.detail = detail;
     throw err;
   }
 

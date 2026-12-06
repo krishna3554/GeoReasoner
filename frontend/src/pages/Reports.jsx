@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BrainCircuit,
   CalendarDays,
@@ -13,6 +13,11 @@ import {
   ShieldAlert,
   X,
 } from "lucide-react";
+import { getIncidents } from "../api/incidents";
+import {
+  generateSituationReport as generateSituationReportApi,
+  getLatestSituationReport,
+} from "../api/situationReport";
 
 function Glass({ children, className = "" }) {
   return (
@@ -146,6 +151,56 @@ export default function Reports() {
   const [typeFilter, setTypeFilter] = useState("All Report Types");
   const [selectedReport, setSelectedReport] = useState(null);
   const [showGenerate, setShowGenerate] = useState(false);
+
+  const [incidents, setIncidents] = useState([]);
+  const [selectedIncidentId, setSelectedIncidentId] = useState("ALL");
+  const [situationReport, setSituationReport] = useState(null);
+  const [sitrepLoading, setSitrepLoading] = useState(false);
+  const [sitrepError, setSitrepError] = useState("");
+  const [sitrepNotConfigured, setSitrepNotConfigured] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const init = async () => {
+      try {
+        const [incRes, latestRes] = await Promise.allSettled([
+          getIncidents(),
+          getLatestSituationReport(),
+        ]);
+        if (active && incRes.status === "fulfilled") {
+          setIncidents(incRes.value.incidents || incRes.value || []);
+        }
+        if (active && latestRes.status === "fulfilled" && latestRes.value?.report) {
+          setSituationReport(latestRes.value.report);
+        }
+      } catch {
+        // Non-blocking initial load for Situation Report panel
+      }
+    };
+    init();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleGenerateSituationReport = async () => {
+    try {
+      setSitrepLoading(true);
+      setSitrepError("");
+      setSitrepNotConfigured(false);
+      const result = await generateSituationReportApi({
+        incident_id: selectedIncidentId === "ALL" ? "OPERATIONAL-OVERVIEW" : selectedIncidentId,
+      });
+      setSituationReport(result);
+    } catch (err) {
+      if (err.status === 501) {
+        setSitrepNotConfigured(true);
+      }
+      setSitrepError(err.message || "Failed to generate situation report");
+    } finally {
+      setSitrepLoading(false);
+    }
+  };
 
   const filteredReports = useMemo(() => {
     return reports.filter((report) => {
@@ -415,6 +470,92 @@ Human verification is required before operational decisions.
               Generate Report
             </button>
           </div>
+        </Glass>
+
+        {/* SITUATION REPORT PANEL (LLM) */}
+        <Glass className="mb-6 rounded-xl p-5">
+          <div className="mb-4 flex flex-col justify-between gap-3 border-b border-cyan-400/10 pb-4 sm:flex-row sm:items-center">
+            <div>
+              <div className="text-[10px] font-semibold tracking-[0.22em] text-cyan-400">
+                AUTOMATED BRIEFING · LLM GROUNDED SUMMARY
+              </div>
+              <h2 className="mt-1 text-base font-semibold">Situation Report</h2>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={selectedIncidentId}
+                onChange={(e) => setSelectedIncidentId(e.target.value)}
+                className="h-9 rounded-lg border border-slate-700/60 bg-[#06131f] px-3 text-xs text-slate-300 outline-none"
+              >
+                <option value="ALL">Latest Operational Area</option>
+                {incidents.map((inc) => (
+                  <option key={inc.id} value={String(inc.id)}>
+                    {inc.incident_code} — {inc.title}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                onClick={handleGenerateSituationReport}
+                disabled={sitrepLoading}
+                className="flex h-9 items-center gap-2 rounded-lg bg-cyan-400 px-4 text-xs font-semibold text-[#021018] transition hover:bg-cyan-300 disabled:opacity-50"
+              >
+                <BrainCircuit size={14} />
+                {sitrepLoading ? "Generating..." : "Generate Situation Report"}
+              </button>
+            </div>
+          </div>
+
+          {sitrepError && (
+            <p className="text-xs text-slate-400">
+              {sitrepNotConfigured
+                ? "Situation Report LLM provider is not configured (set OPENAI_API_KEY or LLM_API_KEY in ml-service/.env)."
+                : sitrepError}
+            </p>
+          )}
+
+          {situationReport ? (
+            <div className="space-y-4">
+              <p className="text-sm leading-6 text-slate-200">
+                {situationReport.situation_summary}
+              </p>
+
+              {Array.isArray(situationReport.recommended_actions) &&
+                situationReport.recommended_actions.length > 0 && (
+                  <div>
+                    <div className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-cyan-400">
+                      Recommended Actions
+                    </div>
+                    <ol className="list-decimal space-y-2 pl-5 text-sm text-slate-200">
+                      {[...situationReport.recommended_actions]
+                        .sort((a, b) => a.priority - b.priority)
+                        .map((item) => (
+                          <li key={`${item.priority}-${item.action}`}>
+                            <span className="font-semibold">{item.action}</span>
+                            {item.rationale ? (
+                              <span className="text-slate-400"> — {item.rationale}</span>
+                            ) : null}
+                          </li>
+                        ))}
+                    </ol>
+                  </div>
+                )}
+
+              {situationReport.confidence_caveats && (
+                <p className="text-xs leading-5 text-slate-500">
+                  {situationReport.confidence_caveats}
+                </p>
+              )}
+            </div>
+          ) : (
+            !sitrepError && (
+              <p className="text-xs text-slate-500">
+                Select an incident area and click Generate Situation Report to synthesize damage,
+                routing, and dispatch data into a grounded briefing.
+              </p>
+            )
+          )}
         </Glass>
 
         {/* REPORT TABLE */}

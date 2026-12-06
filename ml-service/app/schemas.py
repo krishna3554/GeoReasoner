@@ -57,3 +57,47 @@ class AllocateRequest(BaseModel):
     units: List[AllocationUnit]
     incidents: List[AllocationIncident]
     damage_geojson: Optional[Dict[str, Any]] = None
+
+
+class SituationReportRequest(BaseModel):
+    incident_id: str
+    damage_summary: Dict[str, Any] = Field(default_factory=dict)
+    route_status: List[Dict[str, Any]] = Field(default_factory=list)
+    allocation: List[Dict[str, Any]] = Field(default_factory=list)
+    rescue_plans: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class RecommendedAction(BaseModel):
+    priority: int = Field(..., ge=1)
+    action: str = Field(..., min_length=1)
+    rationale: str = Field(..., min_length=1)
+
+
+class SituationReportResponse(BaseModel):
+    situation_summary: str = Field(..., min_length=1)
+    recommended_actions: List[RecommendedAction]
+    confidence_caveats: str = Field(..., min_length=1)
+
+
+class ProtocolCheckRequest(BaseModel):
+    hazard_type: str = Field(..., min_length=1)
+    damage_class: str = Field(..., min_length=1)
+    proposed_action: str = Field(..., min_length=1)
+    top_k: int = Field(default=4, ge=1, le=10)
+
+
+class RetrievedProtocol(BaseModel):
+    source: str
+    page: int
+    excerpt: str
+    relevance_score: float
+
+
+class ProtocolCompliance(BaseModel):
+    status: Literal["consistent", "flagged", "insufficient_protocol_match"]
+    notes: str = Field(..., min_length=1)
+
+
+class ProtocolCheckResponse(BaseModel):
+    retrieved_protocols: List[RetrievedProtocol]
+    compliance: ProtocolCompliance

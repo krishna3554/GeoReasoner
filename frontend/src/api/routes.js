@@ -1,12 +1,9 @@
+import { authFetch, getAuthHeaders } from "./session";
+
 const API_BASE_URL = "http://localhost:5000/api";
 
-const getAuthHeaders = () => ({
-  Authorization: `Bearer ${localStorage.getItem("token")}`,
-  "Content-Type": "application/json",
-});
-
 export const getRoutes = async () => {
-  const response = await fetch(`${API_BASE_URL}/routes`, {
+  const response = await authFetch(`${API_BASE_URL}/routes`, {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -17,7 +14,7 @@ export const getRoutes = async () => {
 };
 
 export const planRoute = async (payload) => {
-  const response = await fetch(`${API_BASE_URL}/routes/plan`, {
+  const response = await authFetch(`${API_BASE_URL}/routes/plan`, {
     method: "POST",
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),
@@ -30,7 +27,7 @@ export const planRoute = async (payload) => {
 };
 
 export const deleteRoute = async (id) => {
-  const response = await fetch(`${API_BASE_URL}/routes/${id}`, {
+  const response = await authFetch(`${API_BASE_URL}/routes/${id}`, {
     method: "DELETE",
     headers: getAuthHeaders(),
   });

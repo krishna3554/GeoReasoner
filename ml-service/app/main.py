@@ -4,9 +4,15 @@ from collections import Counter
 from contextlib import asynccontextmanager
 import io
 import json
+from pathlib import Path
 from typing import Any, Dict, Optional
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+
+_ROOT_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(_ROOT_DIR / ".env", override=False)
+load_dotenv(_ROOT_DIR.parent / "backend" / ".env", override=False)
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image
 
@@ -20,9 +26,20 @@ from app.geo_utils import (
     validate_bounds,
 )
 from app.model import DamageModelRunner
+from app.protocol_rag import check_protocol_compliance
 from app.rescue_plan import get_rescue_plan, load_rescue_plan_table
 from app.routing import compute_safe_route
-from app.schemas import AllocateRequest, RescuePlanRequest, RouteBBoxDict, RouteRequest
+from app.schemas import (
+    AllocateRequest,
+    ProtocolCheckRequest,
+    ProtocolCheckResponse,
+    RescuePlanRequest,
+    RouteBBoxDict,
+    RouteRequest,
+    SituationReportRequest,
+    SituationReportResponse,
+)
+from app.situation_report import generate_situation_report
 
 _STATE: Dict[str, Any] = {
     "model_runner": None,
@@ -285,3 +302,13 @@ def allocate_endpoint(payload: AllocateRequest):
         incidents=incidents,
         damage_geojson=payload.damage_geojson,
     )
+
+
+@app.post("/situation-report", response_model=SituationReportResponse)
+def situation_report_endpoint(payload: SituationReportRequest):
+    return generate_situation_report(payload)
+
+
+@app.post("/protocol-check", response_model=ProtocolCheckResponse)
+def protocol_check_endpoint(payload: ProtocolCheckRequest):
+    return check_protocol_compliance(payload)
