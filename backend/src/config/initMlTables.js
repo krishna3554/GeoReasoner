@@ -74,6 +74,34 @@ async function ensureMlTables() {
     );
   `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS situation_reports (
+      id SERIAL PRIMARY KEY,
+      incident_id TEXT NOT NULL,
+      structured_input JSONB NOT NULL,
+      situation_summary TEXT NOT NULL,
+      recommended_actions JSONB NOT NULL,
+      confidence_caveats TEXT NOT NULL,
+      created_by TEXT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS protocol_checks (
+      id SERIAL PRIMARY KEY,
+      check_code VARCHAR(32) UNIQUE NOT NULL,
+      hazard_type VARCHAR(32) NOT NULL,
+      damage_class VARCHAR(32) NOT NULL,
+      proposed_action TEXT NOT NULL,
+      retrieved_protocols JSONB NOT NULL DEFAULT '[]'::jsonb,
+      compliance_status VARCHAR(48) NOT NULL,
+      compliance_notes TEXT NOT NULL,
+      created_by TEXT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
   // Safely add certainty/confidence columns to resource_assignments if table exists
   try {
     await pool.query(`

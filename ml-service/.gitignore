@@ -1,5 +1,8 @@
 .venv/
+.env
 __pycache__/
 *.pyc
 .pytest_cache/
 cache/
+protocol_db/
+protocols/*.pdf

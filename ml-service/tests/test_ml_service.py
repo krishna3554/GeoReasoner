@@ -295,3 +295,284 @@ def test_allocate_hungarian_and_ortools_vrp():
     assert len(res_vrp["assignments"]) == 2
     assert {a["stop_order"] for a in res_vrp["assignments"]} == {1, 2}
     assert res_vrp["certainty"] == "likely"  # weakest of confirmed (INC-1) and likely (INC-2)
+
+
+_SAMPLE_SITREP_PAYLOAD = {
+    "incident_id": "INC-101",
+    "damage_summary": {
+        "buildings_assessed": 42,
+        "by_class": {"no-damage": 10, "minor-damage": 8, "major-damage": 12, "destroyed": 12},
+        "certainty_breakdown": {"confirmed": 30, "likely": 9, "unknown": 3},
+    },
+    "route_status": [
+        {"route_id": "r1", "from": "unit-3", "to": "site-A", "status": "passable", "distance_km": 4.2},
+        {"route_id": "r2", "from": "unit-1", "to": "site-B", "status": "blocked", "reason": "destroyed bridge, confirmed"},
+    ],
+    "allocation": [
+        {"unit": "unit-3", "assigned_to": "site-A", "eta_min": 18},
+        {"unit": "unit-1", "assigned_to": "site-C", "eta_min": 25},
+    ],
+    "rescue_plans": [
+        {"site": "site-A", "plan": "heavy rescue team + medical unit, high priority"}
+    ],
+}
+
+
+def test_situation_report_requires_api_key(monkeypatch):
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    with patch("app.situation_report.load_dotenv"):
+        with TestClient(app) as client:
+            res = client.post("/situation-report", json=_SAMPLE_SITREP_PAYLOAD)
+            assert res.status_code == 501
+            assert "not configured" in res.json()["detail"].lower()
+
+
+def test_situation_report_openrouter_nemotron(monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("LLM_MODEL", "nvidia/nemotron-3.5-lightning:free")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+
+    valid_json = json.dumps(
+        {
+            "situation_summary": "42 buildings assessed; 12 destroyed.",
+            "recommended_actions": [{"priority": 1, "action": "Dispatch unit-3", "rationale": "Route r1 passable."}],
+            "confidence_caveats": "3 assessments remain unknown.",
+        }
+    )
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"choices": [{"message": {"content": valid_json}}]}
+
+    with patch("app.situation_report.load_dotenv"):
+        with patch("app.situation_report.httpx.post", return_value=mock_resp) as mock_post:
+            with TestClient(app) as client:
+                res = client.post("/situation-report", json=_SAMPLE_SITREP_PAYLOAD)
+                assert res.status_code == 200
+                assert mock_post.call_args.args[0] == "https://openrouter.ai/api/v1/chat/completions"
+                assert mock_post.call_args.kwargs["json"]["model"] == "nvidia/nemotron-3.5-lightning:free"
+                assert mock_post.call_args.kwargs["headers"]["Authorization"] == "Bearer sk-or-v1-test"
+
+
+def test_situation_report_accepts_openai_api_key_directly(monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-direct-test")
+
+    valid_json = json.dumps(
+        {
+            "situation_summary": "42 buildings assessed; 12 destroyed.",
+            "recommended_actions": [{"priority": 1, "action": "Dispatch unit-3", "rationale": "Route r1 passable."}],
+            "confidence_caveats": "3 assessments remain unknown.",
+        }
+    )
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"choices": [{"message": {"content": valid_json}}]}
+
+    with patch("app.situation_report.load_dotenv"):
+        with patch("app.situation_report.httpx.post", return_value=mock_resp) as mock_post:
+            with TestClient(app) as client:
+                res = client.post("/situation-report", json=_SAMPLE_SITREP_PAYLOAD)
+                assert res.status_code == 200
+                sent_headers = mock_post.call_args.kwargs["headers"]
+                assert sent_headers["Authorization"] == "Bearer sk-openai-direct-test"
+                assert mock_post.call_args.kwargs["json"]["response_format"] == {"type": "json_object"}
+
+
+def test_situation_report_openai_and_anthropic(monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+
+    valid_json = json.dumps(
+        {
+            "situation_summary": "42 buildings were assessed, with 12 destroyed and 12 showing major damage.",
+            "recommended_actions": [
+                {"priority": 2, "action": "Reroute unit-1 away from blocked r2", "rationale": "Bridge on r2 is confirmed destroyed."},
+                {"priority": 1, "action": "Dispatch unit-3 to site-A", "rationale": "Route r1 is passable (4.2 km) with 18 min ETA."},
+            ],
+            "confidence_caveats": "30 assessments are confirmed, while 9 are likely and 3 remain unknown.",
+        }
+    )
+
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"choices": [{"message": {"content": valid_json}}]}
+
+    with patch("app.situation_report.httpx.post", return_value=mock_resp) as mock_post:
+        with TestClient(app) as client:
+            res = client.post("/situation-report", json=_SAMPLE_SITREP_PAYLOAD)
+            assert res.status_code == 200
+            data = res.json()
+            assert data["situation_summary"].startswith("42 buildings")
+            assert [a["priority"] for a in data["recommended_actions"]] == [1, 2]
+            assert "unknown" in data["confidence_caveats"]
+            assert mock_post.call_count == 1
+
+    # Anthropic provider branch
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    mock_anth = MagicMock()
+    mock_anth.status_code = 200
+    mock_anth.json.return_value = {"content": [{"type": "text", "text": f"```json\n{valid_json}\n```"}]}
+
+    with patch("app.situation_report.httpx.post", return_value=mock_anth):
+        with TestClient(app) as client:
+            res = client.post("/situation-report", json=_SAMPLE_SITREP_PAYLOAD)
+            assert res.status_code == 200
+            assert res.json()["recommended_actions"][0]["priority"] == 1
+
+
+def test_situation_report_retry_and_502_on_persistent_bad_json(monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+
+    valid_json = json.dumps(
+        {
+            "situation_summary": "Summary grounded in input.",
+            "recommended_actions": [{"priority": 1, "action": "Act now", "rationale": "High severity."}],
+            "confidence_caveats": "9 likely and 3 unknown items remain.",
+        }
+    )
+
+    bad_resp = MagicMock()
+    bad_resp.status_code = 200
+    bad_resp.json.return_value = {"choices": [{"message": {"content": "Here is my prose answer without JSON"}}]}
+
+    good_resp = MagicMock()
+    good_resp.status_code = 200
+    good_resp.json.return_value = {"choices": [{"message": {"content": valid_json}}]}
+
+    # Fails first, succeeds on retry
+    with patch("app.situation_report.httpx.post", side_effect=[bad_resp, good_resp]) as mock_post:
+        with TestClient(app) as client:
+            res = client.post("/situation-report", json=_SAMPLE_SITREP_PAYLOAD)
+            assert res.status_code == 200
+            assert mock_post.call_count == 2
+
+    # Fails twice -> 502 with raw_text visible
+    with patch("app.situation_report.httpx.post", side_effect=[bad_resp, bad_resp]):
+        with TestClient(app) as client:
+            res = client.post("/situation-report", json=_SAMPLE_SITREP_PAYLOAD)
+            assert res.status_code == 502
+            detail = res.json()["detail"]
+            assert "raw_text" in detail
+            assert "prose answer without JSON" in detail["raw_text"]
+
+
+def test_protocol_check_missing_corpus_returns_501(tmp_path):
+    with patch("app.protocol_rag.DEFAULT_DB_DIR", tmp_path / "missing_db"):
+        with TestClient(app) as client:
+            res = client.post(
+                "/protocol-check",
+                json={
+                    "hazard_type": "flood",
+                    "damage_class": "major-damage",
+                    "proposed_action": "deploy ground vehicle rescue team to site-A",
+                },
+            )
+            assert res.status_code == 501
+            assert "not ingested" in res.json()["detail"].lower()
+
+
+def test_protocol_check_low_relevance_returns_insufficient():
+    from app.schemas import RetrievedProtocol
+
+    low_excerpts = [
+        RetrievedProtocol(
+            source="NDMA_Flood_Guidelines.pdf",
+            page=4,
+            excerpt="General foreword text.",
+            relevance_score=0.18,
+        )
+    ]
+    with patch("app.protocol_rag.retrieve_protocol_excerpts", return_value=low_excerpts):
+        with patch("app.protocol_rag.call_llm") as mock_llm:
+            with TestClient(app) as client:
+                res = client.post(
+                    "/protocol-check",
+                    json={
+                        "hazard_type": "flood",
+                        "damage_class": "major-damage",
+                        "proposed_action": "unrelated action",
+                    },
+                )
+                assert res.status_code == 200
+                body = res.json()
+                assert body["compliance"]["status"] == "insufficient_protocol_match"
+                assert mock_llm.call_count == 0
+
+
+def test_protocol_check_consistent_and_flagged_with_citations():
+    import json
+    from app.schemas import RetrievedProtocol
+
+    excerpts = [
+        RetrievedProtocol(
+            source="NDMA_Flood_Guidelines.pdf",
+            page=14,
+            excerpt="Flood rescue teams should use boats in inundated zones and avoid unverified submerged roads.",
+            relevance_score=0.81,
+        )
+    ]
+    llm_json = json.dumps(
+        {
+            "status": "flagged",
+            "notes": "NDMA_Flood_Guidelines.pdf (Page 14) advises using boats in inundated zones rather than sending ground vehicles onto submerged roads.",
+        }
+    )
+
+    with patch("app.protocol_rag.retrieve_protocol_excerpts", return_value=excerpts):
+        with patch("app.protocol_rag.call_llm", return_value=llm_json) as mock_llm:
+            with TestClient(app) as client:
+                res = client.post(
+                    "/protocol-check",
+                    json={
+                        "hazard_type": "flood",
+                        "damage_class": "major-damage",
+                        "proposed_action": "deploy ground vehicle rescue team to site-A",
+                    },
+                )
+                assert res.status_code == 200
+                body = res.json()
+                assert body["compliance"]["status"] == "flagged"
+                assert body["retrieved_protocols"][0]["source"] == "NDMA_Flood_Guidelines.pdf"
+                assert body["retrieved_protocols"][0]["page"] == 14
+                assert mock_llm.call_count == 1
+
+
+def test_real_chroma_retrieval_against_ingested_ndma_corpus():
+    from pathlib import Path
+    from app.protocol_rag import retrieve_protocol_excerpts
+
+    db_dir = Path(__file__).resolve().parent.parent / "protocol_db"
+    if not db_dir.exists():
+        pytest.skip("protocol_db not ingested")
+
+    excerpts = retrieve_protocol_excerpts(
+        hazard_type="flood",
+        damage_class="major-damage",
+        proposed_action="evacuate low-lying urban residential area and deploy emergency boats",
+        top_k=4,
+        db_dir=db_dir,
+    )
+    assert len(excerpts) == 4
+    assert all("Flood" in item.source for item in excerpts)
+    assert excerpts[0].relevance_score >= 0.30
+    assert excerpts[0].page >= 1

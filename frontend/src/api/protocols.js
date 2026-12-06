@@ -1,0 +1,30 @@
+import { authFetch, getAuthHeaders } from "./session";
+
+const API_BASE_URL = "http://localhost:5000/api";
+
+export const getProtocolChecks = async () => {
+  const response = await authFetch(`${API_BASE_URL}/protocols/checks`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to fetch protocol checks");
+  }
+  return data;
+};
+
+export const checkProtocol = async (payload) => {
+  const response = await authFetch(`${API_BASE_URL}/protocols/check`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const err = new Error(data.message || "Failed to verify protocol compliance");
+    err.status = response.status;
+    err.detail = data.detail;
+    throw err;
+  }
+  return data;
+};
