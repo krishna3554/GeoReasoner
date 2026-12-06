@@ -1,17 +1,9 @@
+import { authFetch, getAuthHeaders } from "./session";
+
 const API_BASE_URL = "http://localhost:5000/api";
 
-const getAuthHeaders = (isJson = true) => {
-  const headers = {
-    Authorization: `Bearer ${localStorage.getItem("token")}`,
-  };
-  if (isJson) {
-    headers["Content-Type"] = "application/json";
-  }
-  return headers;
-};
-
 export const getDamageAnalyses = async () => {
-  const response = await fetch(`${API_BASE_URL}/damage-analysis`, {
+  const response = await authFetch(`${API_BASE_URL}/damage-analysis`, {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -22,7 +14,7 @@ export const getDamageAnalyses = async () => {
 };
 
 export const runDamageAnalysis = async (formData) => {
-  const response = await fetch(`${API_BASE_URL}/damage-analysis`, {
+  const response = await authFetch(`${API_BASE_URL}/damage-analysis`, {
     method: "POST",
     headers: getAuthHeaders(false),
     body: formData,
@@ -35,7 +27,7 @@ export const runDamageAnalysis = async (formData) => {
 };
 
 export const getRescuePlan = async (payload) => {
-  const response = await fetch(`${API_BASE_URL}/damage-analysis/rescue-plan`, {
+  const response = await authFetch(`${API_BASE_URL}/damage-analysis/rescue-plan`, {
     method: "POST",
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),

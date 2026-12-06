@@ -10,6 +10,8 @@ const resourceRoutes = require("./routes/resourceRoutes");
 const resourceAssignmentRoutes = require("./routes/resourceAssignmentRoutes");
 const damageAnalysisRoutes = require("./routes/damageAnalysisRoutes");
 const routeRoutes = require("./routes/routeRoutes");
+const situationReportRoutes = require("./routes/situationReportRoutes");
+const protocolRoutes = require("./routes/protocolRoutes");
 const mlRoutes = require("./routes/mlRoutes");
 const { ensureMlTables } = require("./config/initMlTables");
 
@@ -41,6 +43,8 @@ app.use(
 );
 app.use("/api/damage-analysis", damageAnalysisRoutes);
 app.use("/api/routes", routeRoutes);
+app.use("/api/situation-report", situationReportRoutes);
+app.use("/api/protocols", protocolRoutes);
 app.use("/api/ml", mlRoutes);
 
 ensureMlTables().catch((err) => {
