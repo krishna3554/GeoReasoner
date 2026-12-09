@@ -15,36 +15,13 @@ import {
   Users,
 } from "lucide-react";
 import { getDamageAnalyses, runDamageAnalysis } from "../api/damageAnalysis";
+import { getIncidents } from "../api/incidents";
 import { getCertaintyMeta } from "../utils/certainty";
+import useEscapeKey from "../hooks/useEscapeKey";
 
-const API_ORIGIN = "http://localhost:5000";
+const API_ORIGIN = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/api\/?$/, "");
 
-const AOI_PRESETS = [
-  {
-    label: "Kurla West, Mumbai",
-    location: "Kurla West, Mumbai",
-    min_lat: "19.0690",
-    min_lon: "72.8750",
-    max_lat: "19.0730",
-    max_lon: "72.8800",
-  },
-  {
-    label: "Dharavi / Sion, Mumbai",
-    location: "Sion-Dharavi, Mumbai",
-    min_lat: "19.0410",
-    min_lon: "72.8520",
-    max_lat: "19.0450",
-    max_lon: "72.8570",
-  },
-  {
-    label: "Velachery, Chennai",
-    location: "Velachery, Chennai",
-    min_lat: "12.9740",
-    min_lon: "80.2180",
-    max_lat: "12.9780",
-    max_lon: "80.2230",
-  },
-];
+const AOI_PRESETS = [{ label: "Enter image metadata bounds (WGS84)", location: "", min_lat: "", min_lon: "", max_lat: "", max_lon: "" }];
 
 const severityStyles = {
   SEVERE: "border-red-400/20 bg-red-500/10 text-red-400",
@@ -79,9 +56,13 @@ function resolveImageUrl(url) {
 }
 
 export default function DamageAnalysis() {
+  const [incidentOptions, setIncidentOptions] = useState([]);
+  const [incidentId, setIncidentId] = useState("");
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  useEffect(() => { getIncidents().then(data => setIncidentOptions(data.incidents || [])).catch(e => setError(e.message)); }, []);
+
   const [selectedDamage, setSelectedDamage] = useState(null);
 
   const [search, setSearch] = useState("");
@@ -91,7 +72,7 @@ export default function DamageAnalysis() {
   const [showAnalyzeModal, setShowAnalyzeModal] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState("");
-  const [title, setTitle] = useState("Kurla Sector Bi-Temporal Assessment");
+  const [title, setTitle] = useState("");
   const [location, setLocation] = useState(AOI_PRESETS[0].location);
   const [hazardType, setHazardType] = useState("flood");
   const [minLat, setMinLat] = useState(AOI_PRESETS[0].min_lat);
@@ -100,6 +81,9 @@ export default function DamageAnalysis() {
   const [maxLon, setMaxLon] = useState(AOI_PRESETS[0].max_lon);
   const [preFile, setPreFile] = useState(null);
   const [postFile, setPostFile] = useState(null);
+
+  useEscapeKey(Boolean(selectedDamage), () => setSelectedDamage(null));
+  useEscapeKey(showAnalyzeModal, () => setShowAnalyzeModal(false));
 
   const loadAnalyses = async () => {
     try {
@@ -140,6 +124,17 @@ export default function DamageAnalysis() {
     };
   }, []);
 
+  const importBounds = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const metadata = JSON.parse(await file.text());
+      const raw = metadata.bbox || metadata.bounds || metadata;
+      const b = Array.isArray(raw) ? { min_lon: raw[0], min_lat: raw[1], max_lon: raw[2], max_lat: raw[3] } : raw;
+      if (![b.min_lon, b.min_lat, b.max_lon, b.max_lat].every(v => typeof v === "number" && Number.isFinite(v)) || b.min_lon >= b.max_lon || b.min_lat >= b.max_lat || Math.abs(b.min_lon) > 180 || Math.abs(b.max_lon) > 180 || Math.abs(b.min_lat) > 90 || Math.abs(b.max_lat) > 90) throw new Error("Metadata must contain the full image bbox [west, south, east, north] in WGS84. Building annotation extents are not image bounds.");
+      setMinLat(String(b.min_lat)); setMinLon(String(b.min_lon)); setMaxLat(String(b.max_lat)); setMaxLon(String(b.max_lon)); setAnalyzeError("");
+    } catch (error) { setAnalyzeError(error.message); }
+  };
   const applyPreset = (preset) => {
     setLocation(preset.location);
     setMinLat(preset.min_lat);
@@ -162,8 +157,9 @@ export default function DamageAnalysis() {
       formData.append("pre_image", preFile);
       formData.append("post_image", postFile);
       formData.append("title", title || "AOI Bi-Temporal Assessment");
-      formData.append("location", location || "Mumbai AOI");
+      formData.append("location", location || "Uploaded image area");
       formData.append("hazard_type", hazardType);
+      if (incidentId) formData.append("incident_id", incidentId);
       formData.append("min_lat", minLat);
       formData.append("min_lon", minLon);
       formData.append("max_lat", maxLat);
@@ -246,7 +242,7 @@ export default function DamageAnalysis() {
             <div className="flex items-center gap-2 rounded-lg border border-cyan-400/20 bg-cyan-400/5 px-3 py-2">
               <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-400" />
               <span className="text-[10px] text-cyan-400">
-                AI ANALYSIS ENGINE ONLINE
+                PRE / POST IMAGE ASSESSMENT
               </span>
             </div>
           </div>
@@ -262,7 +258,7 @@ export default function DamageAnalysis() {
         <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Glass className="rounded-xl p-4">
             <div className="flex items-center justify-between">
-              <p className="text-[9px] text-slate-500">BUILDINGS ANALYZED</p>
+              <p className="text-[9px] text-slate-500">ASSESSED FEATURES ANALYZED</p>
               <Building2 size={16} className="text-cyan-400" />
             </div>
             <p className="mt-2 text-2xl font-semibold">{totalBuildings}</p>
@@ -283,7 +279,7 @@ export default function DamageAnalysis() {
               <p className="text-[9px] text-slate-500">PEOPLE AFFECTED</p>
               <TrendingUp size={16} className="text-orange-400" />
             </div>
-            <p className="mt-2 text-2xl font-semibold">{totalAffected.toLocaleString()}</p>
+            <p className="mt-2 text-2xl font-semibold">{records.some(r => r.affected != null) ? totalAffected.toLocaleString() : "Unknown"}</p>
             <p className="mt-1 text-[9px] text-orange-400">Estimated impact</p>
           </Glass>
 
@@ -405,14 +401,14 @@ export default function DamageAnalysis() {
 
                     <div className="mt-4 grid grid-cols-3 gap-2">
                       <div className="rounded-lg border border-white/10 bg-white/[0.02] p-2">
-                        <p className="text-[8px] text-slate-500">BUILDINGS</p>
-                        <p className="mt-1 text-sm font-semibold">{item.buildings}</p>
+                        <p className="text-[8px] text-slate-500">ASSESSED FEATURES</p>
+                        <p className="mt-1 text-sm font-semibold">{item.summary?.geometry_source === "image_pair" ? "Not localized" : item.buildings}</p>
                       </div>
 
                       <div className="rounded-lg border border-white/10 bg-white/[0.02] p-2">
                         <p className="text-[8px] text-slate-500">AFFECTED</p>
                         <p className="mt-1 text-sm font-semibold">
-                          {Number(item.affected || 0).toLocaleString()}
+                          {item.affected == null ? "Unknown" : Number(item.affected).toLocaleString()}
                         </p>
                       </div>
 
@@ -482,7 +478,13 @@ export default function DamageAnalysis() {
 
         return (
           <div className="fixed inset-0 z-[3000] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-            <div className={`flex h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] shadow-[0_0_60px_#22d3ee18] ${certMeta.cardClass}`}>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={selectedDamage.title}
+              tabIndex={-1}
+              className={`flex h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] shadow-[0_0_60px_#22d3ee18] ${certMeta.cardClass}`}
+            >
               {/* HEADER */}
               <div className="flex shrink-0 items-center justify-between border-b border-white/10 p-5">
                 <div>
@@ -604,14 +606,14 @@ export default function DamageAnalysis() {
                       <div className="rounded-xl border border-red-400/15 bg-red-500/5 p-4">
                         <Building2 size={17} className="text-red-400" />
                         <p className="mt-3 text-[9px] text-slate-500">FOOTPRINTS / CELLS</p>
-                        <p className="mt-1 text-xl font-semibold">{selectedDamage.buildings}</p>
+                        <p className="mt-1 text-xl font-semibold">{selectedDamage.summary?.geometry_source === "image_pair" ? "Not localized" : selectedDamage.buildings}</p>
                       </div>
 
                       <div className="rounded-xl border border-orange-400/15 bg-orange-500/5 p-4">
                         <UsersIcon />
                         <p className="mt-3 text-[9px] text-slate-500">PEOPLE AFFECTED</p>
                         <p className="mt-1 text-xl font-semibold">
-                          {Number(selectedDamage.affected || 0).toLocaleString()}
+                          {selectedDamage.affected == null ? "Unknown" : Number(selectedDamage.affected).toLocaleString()}
                         </p>
                       </div>
 
@@ -704,6 +706,10 @@ export default function DamageAnalysis() {
       {showAnalyzeModal && (
         <div className="fixed inset-0 z-[3000] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <form
+            role="dialog"
+            aria-modal="true"
+            aria-label="Run AOI Damage Analysis"
+            tabIndex={-1}
             onSubmit={handleRunAnalysis}
             className="w-full max-w-xl rounded-2xl border border-cyan-400/20 bg-[#071522] p-6"
           >
@@ -729,7 +735,10 @@ export default function DamageAnalysis() {
               </div>
             )}
 
-            <div className="space-y-4">
+            <div className="space-y-4 max-h-[65vh] overflow-y-auto">
+              <label className="block">Linked incident<select className="w-full p-2" value={incidentId} onChange={e => setIncidentId(e.target.value)}><option value="">Unlinked assessment</option>{incidentOptions.map(i => <option key={i.id} value={i.id}>{i.title}</option>)}</select></label>
+              <label className="block">Import image bounds JSON<input type="file" accept=".json,application/json" onChange={importBounds} /></label>
+              <p className="text-xs">Use aligned pre/post images of the same footprint. Leave all four bounds blank for image-only classification (no map overlay). For mapping, enter the actual full-image WGS84 bounds; never approximate them from a city location.</p>
               <div className="flex flex-wrap gap-2">
                 {AOI_PRESETS.map((preset) => (
                   <button
@@ -785,7 +794,7 @@ export default function DamageAnalysis() {
                     value={minLat}
                     onChange={(e) => setMinLat(e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-black/20 px-2.5 py-2 text-xs"
-                    required
+                    inputMode="decimal"
                   />
                 </div>
                 <div>
@@ -794,7 +803,7 @@ export default function DamageAnalysis() {
                     value={minLon}
                     onChange={(e) => setMinLon(e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-black/20 px-2.5 py-2 text-xs"
-                    required
+                    inputMode="decimal"
                   />
                 </div>
                 <div>
@@ -803,7 +812,7 @@ export default function DamageAnalysis() {
                     value={maxLat}
                     onChange={(e) => setMaxLat(e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-black/20 px-2.5 py-2 text-xs"
-                    required
+                    inputMode="decimal"
                   />
                 </div>
                 <div>
@@ -812,7 +821,7 @@ export default function DamageAnalysis() {
                     value={maxLon}
                     onChange={(e) => setMaxLon(e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-black/20 px-2.5 py-2 text-xs"
-                    required
+                    inputMode="decimal"
                   />
                 </div>
               </div>

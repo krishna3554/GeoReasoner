@@ -1,3 +1,4 @@
+import { authFetch } from "./session";
 const API_BASE_URL = "http://localhost:5000/api";
 
 const getAuthHeaders = () => ({
@@ -6,7 +7,7 @@ const getAuthHeaders = () => ({
 });
 
 export const getIncidents = async () => {
-  const response = await fetch(`${API_BASE_URL}/incidents`, {
+  const response = await authFetch(`${API_BASE_URL}/incidents`, {
     headers: getAuthHeaders(),
   });
 
@@ -20,7 +21,7 @@ export const getIncidents = async () => {
 };
 
 export const getIncidentById = async (id) => {
-  const response = await fetch(`${API_BASE_URL}/incidents/${id}`, {
+  const response = await authFetch(`${API_BASE_URL}/incidents/${id}`, {
     headers: getAuthHeaders(),
   });
 
@@ -34,7 +35,7 @@ export const getIncidentById = async (id) => {
 };
 
 export const createIncident = async (incidentData) => {
-  const response = await fetch(`${API_BASE_URL}/incidents`, {
+  const response = await authFetch(`${API_BASE_URL}/incidents`, {
     method: "POST",
     headers: getAuthHeaders(),
     body: JSON.stringify(incidentData),
@@ -50,7 +51,7 @@ export const createIncident = async (incidentData) => {
 };
 
 export const updateIncident = async (id, incidentData) => {
-  const response = await fetch(`${API_BASE_URL}/incidents/${id}`, {
+  const response = await authFetch(`${API_BASE_URL}/incidents/${id}`, {
     method: "PATCH",
     headers: getAuthHeaders(),
     body: JSON.stringify(incidentData),
@@ -66,7 +67,7 @@ export const updateIncident = async (id, incidentData) => {
 };
 
 export const deleteIncident = async (id) => {
-  const response = await fetch(`${API_BASE_URL}/incidents/${id}`, {
+  const response = await authFetch(`${API_BASE_URL}/incidents/${id}`, {
     method: "DELETE",
     headers: getAuthHeaders(),
   });
@@ -84,7 +85,7 @@ export const uploadIncidentImage = async (imageFile) => {
   const formData = new FormData();
   formData.append("image", imageFile);
 
-  const response = await fetch(
+  const response = await authFetch(
     `${API_BASE_URL}/incidents/upload-image`,
     {
       method: "POST",

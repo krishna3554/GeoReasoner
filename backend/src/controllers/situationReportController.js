@@ -14,7 +14,7 @@ function parseJsonField(val) {
 }
 
 async function buildStructuredInputFromDb(incidentId) {
-  const incidentFilter = incidentId && incidentId !== "ALL" ? String(incidentId) : null;
+  const incidentFilter = incidentId && !["ALL", "OPERATIONAL-OVERVIEW"].includes(incidentId) ? String(incidentId) : null;
 
   const damageQuery = incidentFilter
     ? await pool.query(
@@ -24,15 +24,10 @@ async function buildStructuredInputFromDb(incidentId) {
     : await pool.query(`SELECT * FROM damage_analyses ORDER BY created_at DESC LIMIT 1`);
 
   let damageRow = damageQuery.rows[0] || null;
-  if (!damageRow && incidentFilter) {
-    const fallbackDamage = await pool.query(
-      `SELECT * FROM damage_analyses ORDER BY created_at DESC LIMIT 1`
-    );
-    damageRow = fallbackDamage.rows[0] || null;
-  }
+
 
   let damageSummary = {
-    buildings_assessed: 0,
+    features_assessed: 0,
     by_class: { "no-damage": 0, "minor-damage": 0, "major-damage": 0, destroyed: 0 },
     certainty_breakdown: { confirmed: 0, likely: 0, unknown: 0 },
   };
@@ -42,7 +37,11 @@ async function buildStructuredInputFromDb(incidentId) {
     const summary = parseJsonField(damageRow.summary) || {};
     const rescuePlan = parseJsonField(damageRow.rescue_plan);
     damageSummary = {
-      buildings_assessed: Number(damageRow.buildings_count || summary.total_features || 0),
+      features_assessed: Number(damageRow.buildings_count || summary.total_features || 0),
+      geometry_source: summary.geometry_source || "unknown",
+      image_pair_prediction: summary.image_pair_prediction || null,
+      assessment_warning: summary.warning || null,
+      assessment_created_at: damageRow.created_at,
       by_class: summary.counts_by_damage_class || damageSummary.by_class,
       certainty_breakdown: summary.counts_by_certainty || damageSummary.certainty_breakdown,
     };
@@ -61,23 +60,20 @@ async function buildStructuredInputFromDb(incidentId) {
       )
     : await pool.query(`SELECT * FROM route_plans ORDER BY created_at DESC LIMIT 10`);
 
-  const routeRows =
-    routesQuery.rows.length > 0
-      ? routesQuery.rows
-      : (await pool.query(`SELECT * FROM route_plans ORDER BY created_at DESC LIMIT 10`)).rows;
+  const routeRows = routesQuery.rows;
 
   const routeStatus = routeRows.map((r) => ({
     route_id: r.route_code,
     from: r.source,
     to: r.destination,
-    status: r.road_status === "Blocked" ? "blocked" : r.road_status === "Partial Blockage" ? "restricted" : "passable",
+    status: r.road_status === "Blocked" ? "blocked" : r.road_status === "Partial Blockage" ? "restricted" : r.road_status === "Clear" ? "passable" : "unknown",
     distance_km: r.distance_km !== null ? Number(r.distance_km) : null,
     certainty: r.certainty || "unknown",
     reason: r.road_status !== "Clear" ? `${r.road_status}, ${r.certainty || "unknown"}` : undefined,
   }));
 
   const allocQuery = await pool.query(
-    `SELECT * FROM allocation_runs ORDER BY created_at DESC LIMIT 1`
+    `SELECT * FROM allocation_runs WHERE applied = TRUE ORDER BY created_at DESC LIMIT 1`
   );
   const allocation = [];
   if (allocQuery.rows[0]) {
@@ -150,7 +146,7 @@ const generateSituationReport = async (req, res) => {
 
     const report = await callMlJson("/situation-report", payload);
 
-    await pool.query(
+    const saved = await pool.query(
       `
       INSERT INTO situation_reports (
         incident_id,
@@ -160,7 +156,7 @@ const generateSituationReport = async (req, res) => {
         confidence_caveats,
         created_by
       )
-      VALUES ($1, $2, $3, $4, $5, $6)
+      VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at
       `,
       [
         payload.incident_id,
@@ -174,6 +170,7 @@ const generateSituationReport = async (req, res) => {
 
     res.json({
       ...report,
+      ...saved.rows[0],
       incident_id: payload.incident_id,
       structured_input: payload,
     });
@@ -213,7 +210,16 @@ const getLatestSituationReport = async (req, res) => {
   }
 };
 
+const listSituationReports = async (req, res) => {
+  try {
+    await ensureMlTables();
+    const result = await pool.query("SELECT * FROM situation_reports ORDER BY created_at DESC LIMIT 100");
+    res.json({ reports: result.rows });
+  } catch (error) { res.status(500).json({ message: "Failed to load report history" }); }
+};
+
 module.exports = {
+  listSituationReports,
   generateSituationReport,
   getLatestSituationReport,
 };

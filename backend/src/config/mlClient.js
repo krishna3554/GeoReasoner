@@ -8,6 +8,8 @@ async function parseMlError(response) {
     const message =
       typeof rawDetail === "string"
         ? rawDetail
+        : Array.isArray(rawDetail)
+        ? rawDetail.map((d) => d?.msg || JSON.stringify(d)).join("; ")
         : rawDetail?.message || text || `ML service responded with status ${response.status}`;
     return { message, detail: rawDetail };
   } catch {
@@ -21,6 +23,7 @@ async function parseMlError(response) {
 async function callMlJson(path, body, method = "POST") {
   const response = await fetch(`${ML_SERVICE_URL}${path}`, {
     method,
+    signal: AbortSignal.timeout(150000),
     headers: { "Content-Type": "application/json" },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
@@ -39,6 +42,7 @@ async function callMlJson(path, body, method = "POST") {
 async function callMlMultipart(path, formData) {
   const response = await fetch(`${ML_SERVICE_URL}${path}`, {
     method: "POST",
+    signal: AbortSignal.timeout(150000),
     body: formData,
   });
 

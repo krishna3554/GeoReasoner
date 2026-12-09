@@ -193,7 +193,7 @@ def test_routing_blocks_destroyed_confirmed_and_penalizes_likely():
     )
     assert clear_route["reachable"] is True
     assert clear_route["distance_km"] == pytest.approx(0.4, abs=0.05)
-    assert clear_route["certainty"] == "confirmed"
+    assert clear_route["certainty"] == "unknown"  # topology alone cannot confirm passability
 
     # 2) Destroyed + confirmed blocks A->B and B->C, forcing 800m detour A->D->C
     blocked_geojson = {
@@ -294,7 +294,7 @@ def test_allocate_hungarian_and_ortools_vrp():
     assert res_vrp["solver_used"] == "ortools_vrp"
     assert len(res_vrp["assignments"]) == 2
     assert {a["stop_order"] for a in res_vrp["assignments"]} == {1, 2}
-    assert res_vrp["certainty"] == "likely"  # weakest of confirmed (INC-1) and likely (INC-2)
+    assert res_vrp["certainty"] == "unknown"  # road passability remains unverified
 
 
 _SAMPLE_SITREP_PAYLOAD = {
@@ -318,7 +318,7 @@ _SAMPLE_SITREP_PAYLOAD = {
 }
 
 
-def test_situation_report_requires_api_key(monkeypatch):
+def test_situation_report_uses_grounded_template_without_api_key(monkeypatch):
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
@@ -326,8 +326,9 @@ def test_situation_report_requires_api_key(monkeypatch):
     with patch("app.situation_report.load_dotenv"):
         with TestClient(app) as client:
             res = client.post("/situation-report", json=_SAMPLE_SITREP_PAYLOAD)
-            assert res.status_code == 501
-            assert "not configured" in res.json()["detail"].lower()
+            assert res.status_code == 200
+            assert "Template-generated" in res.json()["confidence_caveats"]
+            assert "42" in res.json()["situation_summary"]
 
 
 def test_situation_report_openrouter_nemotron(monkeypatch):
@@ -476,7 +477,8 @@ def test_situation_report_retry_and_502_on_persistent_bad_json(monkeypatch):
             assert "prose answer without JSON" in detail["raw_text"]
 
 
-def test_protocol_check_missing_corpus_returns_501(tmp_path):
+def test_protocol_check_missing_corpus_returns_501(tmp_path, monkeypatch):
+    monkeypatch.setenv("PROTOCOL_JURISDICTION", "IN")
     with patch("app.protocol_rag.DEFAULT_DB_DIR", tmp_path / "missing_db"):
         with TestClient(app) as client:
             res = client.post(

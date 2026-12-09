@@ -1,16 +1,17 @@
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import ProtectedRoute from "./components/protectedRoute";
 import Sidebar from "./components/Sidebar";
-import Login from "./pages/Login";
-import Dashboard from "./pages/Dashboard";
-import DisasterMap from "./pages/DisasterMap";
-import Incidents from "./pages/Incidents";
-import DamageAnalysis from "./pages/DamageAnalysis";
-import Reports from "./pages/Reports";
-import RoutesPage from "./pages/Routes";
-import Resources from "./pages/Resources";
-import Protocols from "./pages/Protocols";
-import UserManagement from "./pages/UserManagement";
+const Login = lazy(() => import("./pages/Login"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const DisasterMap = lazy(() => import("./pages/DisasterMap"));
+const Incidents = lazy(() => import("./pages/Incidents"));
+const DamageAnalysis = lazy(() => import("./pages/DamageAnalysis"));
+const Reports = lazy(() => import("./pages/Reports"));
+const RoutesPage = lazy(() => import("./pages/Routes"));
+const Resources = lazy(() => import("./pages/Resources"));
+const Protocols = lazy(() => import("./pages/Protocols"));
+const UserManagement = lazy(() => import("./pages/UserManagement"));
 import RoleProtectedRoute from "./components/RoleProtectedRoute";
 
 function AppContent() {
@@ -22,7 +23,7 @@ function AppContent() {
       {!isLoginPage && <Sidebar />}
 
       <main className="flex-1">
-          <Routes>
+          <Suspense fallback={<p role="status" style={{ padding: 32 }}>Loading workspace…</p>}><Routes>
             <Route path="/login" element={<Login />} />
 
             <Route element={<ProtectedRoute />}>
@@ -38,7 +39,7 @@ function AppContent() {
                 <Route path="/users" element={<UserManagement />} />
               </Route>
             </Route>
-          </Routes>
+          </Routes></Suspense>
       </main>
     </div>
   );

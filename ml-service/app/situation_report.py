@@ -231,7 +231,28 @@ def generate_situation_report(request_data: SituationReportRequest) -> Situation
     payload = request_data.model_dump()
     prompt = build_situation_prompt(payload, strict_retry=False)
 
-    raw_first = call_llm(prompt)
+    try:
+        raw_first = call_llm(prompt)
+    except HTTPException as exc:
+        if exc.status_code != 501:
+            raise
+        summary = request_data.damage_summary
+        count = summary.get("features_assessed", summary.get("buildings_assessed", 0))
+        by_class = summary.get("by_class", {})
+        class_text = ", ".join(f"{key}: {value}" for key, value in by_class.items()) or "no recorded classifications"
+        image_prediction = summary.get("image_pair_prediction") or {}
+        image_note = (f" Whole-image model classification: {image_prediction.get('damage_class')}; no localized damage footprint is available." if image_prediction else "")
+        return SituationReportResponse(
+            situation_summary=(f"Recorded assessment for {request_data.incident_id}: {count} assessed features ({class_text}). "
+                               f"{len(request_data.route_status)} saved route plans and {len(request_data.allocation)} recorded resource assignments. "
+                               "These counts describe saved records, not live disaster conditions." + image_note),
+            recommended_actions=[{
+                "priority": 1,
+                "action": "Review assessment coverage and verify current conditions with incident command before dispatch.",
+                "rationale": "Image classifications and planned routes do not establish current road access, occupancy or casualty counts."
+            }],
+            confidence_caveats="Template-generated from the supplied structured records; no LLM used because one is not configured. Missing records are not evidence of no damage. Model confidence is not field confirmation; imagery and route timestamps must be checked. Population and casualty counts are not inferred.",
+        )
     try:
         return _parse_and_validate(raw_first)
     except Exception:

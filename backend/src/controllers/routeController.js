@@ -25,6 +25,7 @@ function formatRouteRow(row) {
     certainty: row.certainty,
     confidence: Number(row.confidence || 0),
     algorithm: row.algorithm,
+    graph_source: geojson?.properties?.graph_source || null,
     coordinates: coords || [],
     geojson,
     description: row.description,
@@ -75,10 +76,13 @@ const planRoute = async (req, res) => {
       });
     }
 
+    if ([start, end].some(([lat, lon]) => lat === "" || lon === "" || lat == null || lon == null || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon)) || Math.abs(Number(lat)) > 90 || Math.abs(Number(lon)) > 180)) {
+      return res.status(400).json({ message: "Valid WGS84 endpoint coordinates are required" });
+    }
     let effectiveDamageGeojson = damage_geojson || null;
     if (!effectiveDamageGeojson) {
       const latestAnalysis = await pool.query(
-        `SELECT geojson FROM damage_analyses ORDER BY created_at DESC LIMIT 1`
+        `SELECT geojson FROM damage_analyses WHERE ($1::text IS NULL OR incident_id = $1) ORDER BY created_at DESC LIMIT 1`, [incident_id ? String(incident_id) : null]
       );
       if (latestAnalysis.rows.length > 0) {
         const raw = latestAnalysis.rows[0].geojson;
@@ -107,7 +111,17 @@ const planRoute = async (req, res) => {
         ? "Primary corridor blocked by confirmed damage. Reassign unit or clear access."
         : mlRoute.penalized_edges_on_route > 0
         ? "Route crosses partially damaged zones; proceed with caution."
-        : "Route clear of confirmed damage zones.");
+        : "No modeled damage intersections on this route. Actual road passability is unverified; confirm with local authorities.");
+
+    const storedGeojson = mlRoute.geojson
+      ? {
+          ...mlRoute.geojson,
+          properties: {
+            ...(mlRoute.geojson.properties || {}),
+            graph_source: mlRoute.graph_source || mlRoute.geojson.properties?.graph_source || null,
+          },
+        }
+      : null;
 
     const existingKey = route_code || id;
     if (existingKey) {
@@ -145,7 +159,7 @@ const planRoute = async (req, res) => {
           mlRoute.confidence,
           mlRoute.algorithm,
           JSON.stringify(mlRoute.coordinates || []),
-          JSON.stringify(mlRoute.geojson || null),
+          JSON.stringify(storedGeojson),
           routeRec,
           isNumeric ? Number(existingKey) : existingKey,
         ]
@@ -221,7 +235,7 @@ const planRoute = async (req, res) => {
         mlRoute.confidence,
         mlRoute.algorithm,
         JSON.stringify(mlRoute.coordinates || []),
-        JSON.stringify(mlRoute.geojson || null),
+        JSON.stringify(storedGeojson),
         routeDesc,
         routeRec,
         incident_id ? String(incident_id) : null,

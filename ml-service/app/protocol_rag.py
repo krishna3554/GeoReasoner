@@ -1,12 +1,12 @@
 """RAG protocol compliance verification over ingested NDMA/SDMA/NDRF ChromaDB."""
 
 import json
+import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import chromadb
 from fastapi import HTTPException
-from sentence_transformers import SentenceTransformer
 
 from app.schemas import (
     ProtocolCheckRequest,
@@ -30,7 +30,8 @@ _HAZARD_FILTER_MAP = {
 }
 
 PROTOCOL_SYSTEM_PROMPT = """You are verifying whether a proposed disaster-response action complies with
-official Indian emergency-response protocols (NDMA / SDMA / NDRF).
+official Indian emergency-response protocols (NDMA / SDMA / NDRF) or the supplied official guidance.
+This is an advisory consistency review, not operational clearance or certification.
 
 Rules:
 - Base your judgment ONLY on the retrieved protocol excerpts provided.
@@ -41,10 +42,11 @@ Rules:
 - Return ONLY valid JSON matching this schema, no prose outside the JSON:
   {"status": "consistent" | "flagged" | "insufficient_protocol_match", "notes": "1-3 sentence explanation grounded only in the retrieved excerpts"}"""
 
-_EMBEDDER_CACHE: Dict[str, SentenceTransformer] = {}
+_EMBEDDER_CACHE: Dict[str, Any] = {}
 
 
-def get_embedder() -> SentenceTransformer:
+def get_embedder():
+    from sentence_transformers import SentenceTransformer
     if EMBEDDING_MODEL_NAME not in _EMBEDDER_CACHE:
         _EMBEDDER_CACHE[EMBEDDING_MODEL_NAME] = SentenceTransformer(EMBEDDING_MODEL_NAME)
     return _EMBEDDER_CACHE[EMBEDDING_MODEL_NAME]
@@ -58,6 +60,7 @@ def _load_collection(db_dir: Optional[Path] = None):
             detail="Protocol corpus not ingested: protocol_db directory does not exist. Run ingest_protocols.py first.",
         )
 
+    import chromadb
     client = chromadb.PersistentClient(path=str(resolved_dir))
     try:
         collection = client.get_collection(COLLECTION_NAME)
@@ -84,6 +87,18 @@ def retrieve_protocol_excerpts(
     db_dir: Optional[Path] = None,
 ) -> List[RetrievedProtocol]:
     """Embed query and retrieve top-k relevant protocol excerpts from Chroma."""
+    if db_dir is None and os.getenv("PROTOCOL_JURISDICTION", "INDIA").upper() == "US":
+        corpus = json.loads((Path(__file__).parent / "us_guidance.json").read_text())
+        hazard = {"structural": "earthquake", "wildfire": "fire"}.get(hazard_type.lower(), hazard_type.lower())
+        query_terms = set(re.findall(r"[a-z]{3,}", proposed_action.lower()))
+        results = []
+        for item in corpus:
+            if hazard not in item["hazards"]:
+                continue
+            terms = set(re.findall(r"[a-z]{3,}", item["excerpt"].lower()))
+            score = len(query_terms & terms) / max(1, len(query_terms))
+            results.append(RetrievedProtocol(source=item["source"], page=0, excerpt=item["excerpt"], relevance_score=round(score, 4)))
+        return sorted(results, key=lambda item: item.relevance_score, reverse=True)[:top_k]
     collection = _load_collection(db_dir=db_dir)
     embedder = get_embedder()
 
@@ -190,7 +205,15 @@ def check_protocol_compliance(
         )
 
     prompt = _build_compliance_prompt(request_data, excerpts, strict_retry=False)
-    raw_first = call_llm(prompt, system_prompt=PROTOCOL_SYSTEM_PROMPT)
+    try:
+        raw_first = call_llm(prompt, system_prompt=PROTOCOL_SYSTEM_PROMPT)
+    except HTTPException as exc:
+        if exc.status_code != 501:
+            raise
+        return ProtocolCheckResponse(retrieved_protocols=excerpts, compliance=ProtocolCompliance(
+            status="insufficient_protocol_match",
+            notes="Source guidance retrieved, but automated review is not configured. A qualified responder must review the cited guidance and local incident command instructions."
+        ))
     try:
         compliance = _parse_compliance_json(raw_first)
     except Exception:

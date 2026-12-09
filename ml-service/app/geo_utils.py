@@ -2,6 +2,7 @@
 
 import logging
 import math
+import os
 from typing import Any, Dict, List, Tuple
 
 from PIL import Image
@@ -11,6 +12,7 @@ from shapely.geometry import Polygon, box, mapping
 logger = logging.getLogger(__name__)
 
 Bounds = Tuple[float, float, float, float]  # (min_lon, min_lat, max_lon, max_lat)
+MAX_AOI_FOOTPRINTS = 200
 
 
 def validate_bounds(min_lon: float, min_lat: float, max_lon: float, max_lat: float) -> Bounds:
@@ -88,14 +90,34 @@ def fetch_aoi_features(
     footprints: List[Dict[str, Any]] = []
     osm_error: str | None = None
 
+    endpoints = []
+    custom_url = os.getenv("OVERPASS_URL")
+    if custom_url:
+        endpoints.append(custom_url)
+    for ep in ("https://ovp.dresel.systems/api-as", "https://overpass-api.de/api"):
+        if ep not in endpoints:
+            endpoints.append(ep)
+
+    prev_url = getattr(ox.settings, "overpass_url", "https://overpass-api.de/api")
     try:
         ox.settings.requests_timeout = 8
         ox.settings.timeout = 8
         ox.settings.overpass_rate_limit = False
-        gdf = ox.features_from_bbox(bbox=bounds, tags={"building": True})
+        gdf = None
+        for ep in endpoints:
+            try:
+                ox.settings.overpass_url = ep
+                gdf = ox.features_from_bbox(bbox=bounds, tags={"building": True})
+                osm_error = None
+                break
+            except Exception as exc:
+                osm_error = str(exc)
+                logger.warning("OSMnx building footprint fetch failed via %s for %s: %s", ep, bounds, exc)
 
         if gdf is not None and not gdf.empty:
             for idx, (osm_index, row) in enumerate(gdf.iterrows(), start=1):
+                if len(footprints) >= MAX_AOI_FOOTPRINTS:
+                    break
                 geom = row.geometry
                 if geom is None or geom.is_empty:
                     continue
@@ -122,6 +144,8 @@ def fetch_aoi_features(
     except Exception as exc:
         osm_error = str(exc)
         logger.warning("OSMnx building footprint fetch failed for %s: %s", bounds, exc)
+    finally:
+        ox.settings.overpass_url = prev_url
 
     if len(footprints) >= min_footprints:
         return footprints, {

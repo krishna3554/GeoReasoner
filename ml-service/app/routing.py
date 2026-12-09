@@ -2,6 +2,7 @@
 
 import logging
 import math
+import os
 from typing import Any, Dict, List, Optional, Tuple
 
 import networkx as nx
@@ -91,10 +92,36 @@ def get_road_graph(bbox: Tuple[float, float, float, float]) -> nx.MultiDiGraph:
     if cache_key in _GRAPH_CACHE:
         return _GRAPH_CACHE[cache_key]
 
-    ox.settings.requests_timeout = 8
-    ox.settings.timeout = 8
-    ox.settings.overpass_rate_limit = False
-    graph = ox.graph_from_bbox(bbox=bbox, network_type="drive", simplify=True)
+    endpoints = []
+    custom_url = os.getenv("OVERPASS_URL")
+    if custom_url:
+        endpoints.append(custom_url)
+    for ep in ("https://ovp.dresel.systems/api-as", "https://overpass-api.de/api"):
+        if ep not in endpoints:
+            endpoints.append(ep)
+
+    last_exc: Exception | None = None
+    graph = None
+    prev_url = getattr(ox.settings, "overpass_url", "https://overpass-api.de/api")
+    try:
+        ox.settings.requests_timeout = 8
+        ox.settings.timeout = 8
+        ox.settings.overpass_rate_limit = False
+        for ep in endpoints:
+            try:
+                ox.settings.overpass_url = ep
+                graph = ox.graph_from_bbox(bbox=bbox, network_type="drive", simplify=True)
+                if graph is not None and len(graph.nodes) > 0:
+                    break
+            except Exception as exc:
+                last_exc = exc
+                logger.warning("Overpass mirror %s failed for %s: %s", ep, bbox, exc)
+    finally:
+        ox.settings.overpass_url = prev_url
+
+    if graph is None:
+        raise last_exc or RuntimeError("All Overpass mirrors failed")
+
     if len(_GRAPH_CACHE) >= 24:
         _GRAPH_CACHE.pop(next(iter(_GRAPH_CACHE)))
     _GRAPH_CACHE[cache_key] = graph
@@ -218,8 +245,16 @@ def solve_shortest_path_on_digraph(
     algorithm: str = "astar",
 ) -> Dict[str, Any]:
     """Run Dijkstra or A* on a pre-built weighted digraph between start and end (lat, lon)."""
+    from fastapi import HTTPException
+    if digraph.number_of_nodes() == 0:
+        raise HTTPException(status_code=422, detail="No drivable road nodes found in this area.")
     orig_node = find_nearest_node(digraph, start[0], start[1])
     dest_node = find_nearest_node(digraph, end[0], end[1])
+
+    for point, node in [(start, orig_node), (end, dest_node)]:
+        data = digraph.nodes[node]
+        if haversine_m(point[0], point[1], data["y"], data["x"]) > 1000:
+            raise HTTPException(status_code=422, detail="Endpoint is more than 1 km from the road graph. Verify coordinates and access.")
 
     algo = (algorithm or "astar").strip().lower()
     if algo not in ("astar", "dijkstra"):
@@ -287,26 +322,17 @@ def solve_shortest_path_on_digraph(
                 coords.extend(pts)
 
     if not coords:
-        coords = [[round(start[0], 6), round(start[1], 6)], [round(end[0], 6), round(end[1], 6)]]
+        raise HTTPException(status_code=422, detail="Endpoints snap to the same road node; a distinct road route cannot be computed.")
 
     distance_km = round(total_length_m / 1000.0, 3)
     # Emergency vehicle average speed ~35 km/h (~583 m/min), slowed proportionally by damage penalty
     effective_km = max(distance_km, total_weighted / 1000.0)
     eta_minutes = max(1, round((effective_km / 35.0) * 60.0))
 
-    if penalized_on_route > 0:
-        road_status = "Partial Blockage"
-        certainty = weakest_certainty(route_certainties)
-        confidence = {"confirmed": 0.80, "likely": 0.60, "unknown": 0.35}[certainty]
-    elif stats["blocked_edges_count"] > 0:
-        road_status = "Clear"
-        # Route avoided confirmed blocks cleanly
-        certainty = "confirmed"
-        confidence = 0.88
-    else:
-        road_status = "Clear"
-        certainty = "confirmed"
-        confidence = 0.92
+    road_status = "Partial Blockage" if penalized_on_route > 0 else "Unverified"
+    # Road topology and building classifications are not observations of road passability.
+    certainty = "unknown"
+    confidence = 0.0
 
     geojson_feature = {
         "type": "Feature",
@@ -338,7 +364,7 @@ def solve_shortest_path_on_digraph(
         "geojson": geojson_feature,
         "certainty": certainty,
         "confidence": confidence,
-        "message": "Safe route computed over OSMnx road graph.",
+        "message": "Advisory road-network route. Road passability is unverified; ETA assumes 35 km/h before damage penalties.",
     }
 
 
@@ -349,10 +375,16 @@ def compute_safe_route(
     damage_geojson: Optional[Dict[str, Any]] = None,
     algorithm: str = "astar",
     raw_graph: Optional[nx.MultiDiGraph] = None,
-    fallback_on_osm_error: bool = True,
+    fallback_on_osm_error: bool = False,
 ) -> Dict[str, Any]:
     """Compute shortest safe route between start=(lat, lon) and end=(lat, lon)."""
+    from fastapi import HTTPException
+    for lat, lon in [start, end]:
+        if not math.isfinite(lat) or not math.isfinite(lon) or abs(lat) > 90 or abs(lon) > 180:
+            raise HTTPException(status_code=422, detail="Invalid endpoint coordinates.")
     resolved_bbox = bbox or default_bbox_for_points([start, end])
+    if resolved_bbox[2] - resolved_bbox[0] > 0.6 or resolved_bbox[3] - resolved_bbox[1] > 0.6:
+        raise HTTPException(status_code=422, detail="Route area too large. Use endpoints within one local response area.")
     damage_zones = parse_damage_zones(damage_geojson)
 
     graph = raw_graph
@@ -361,42 +393,8 @@ def compute_safe_route(
             graph = get_road_graph(resolved_bbox)
         except Exception as exc:
             logger.warning("OSMnx graph_from_bbox failed for %s: %s", resolved_bbox, exc)
-            if not fallback_on_osm_error:
-                raise
-            dist_km = round((haversine_m(start[0], start[1], end[0], end[1]) * 1.3) / 1000.0, 3)
-            eta = max(1, round((dist_km / 35.0) * 60.0))
-            coords = [
-                [round(start[0], 6), round(start[1], 6)],
-                [round(end[0], 6), round(end[1], 6)],
-            ]
-            return {
-                "reachable": True,
-                "algorithm": algorithm,
-                "graph_source": "offline_fallback",
-                "distance_km": dist_km,
-                "weighted_cost": round(dist_km * 1000.0, 2),
-                "eta_minutes": eta,
-                "road_status": "Partial Blockage" if damage_zones else "Clear",
-                "blocked_edges_avoided": 0,
-                "penalized_edges_on_route": 0,
-                "coordinates": coords,
-                "geojson": {
-                    "type": "Feature",
-                    "geometry": {
-                        "type": "LineString",
-                        "coordinates": [[lon, lat] for lat, lon in coords],
-                    },
-                    "properties": {
-                        "distance_km": dist_km,
-                        "eta_minutes": eta,
-                        "certainty": "unknown",
-                        "confidence": 0.28,
-                    },
-                },
-                "certainty": confidence_to_certainty(0.28),
-                "confidence": 0.28,
-                "message": f"OSMnx Overpass unavailable ({exc}); returning unverified fallback corridor.",
-            }
+            from fastapi import HTTPException
+            raise HTTPException(status_code=503, detail="Road network unavailable. No route was generated; retry when OpenStreetMap is reachable.") from exc
 
     digraph, stats = build_weighted_digraph(graph, damage_zones)
     return solve_shortest_path_on_digraph(digraph, stats, start, end, algorithm=algorithm)
