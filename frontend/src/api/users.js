@@ -1,3 +1,4 @@
+import { authFetch } from "./session";
 const API_BASE_URL = "http://localhost:5000/api";
 
 const getAuthHeaders = () => ({
@@ -6,7 +7,7 @@ const getAuthHeaders = () => ({
 });
 
 export const getUsers = async () => {
-  const response = await fetch(`${API_BASE_URL}/users`, {
+  const response = await authFetch(`${API_BASE_URL}/users`, {
     headers: getAuthHeaders(),
   });
 
@@ -20,7 +21,7 @@ export const getUsers = async () => {
 };
 
 export const createUser = async (userData) => {
-  const response = await fetch(`${API_BASE_URL}/users`, {
+  const response = await authFetch(`${API_BASE_URL}/users`, {
     method: "POST",
     headers: getAuthHeaders(),
     body: JSON.stringify(userData),
@@ -36,7 +37,7 @@ export const createUser = async (userData) => {
 };
 
 export const getUserById = async (id) => {
-  const response = await fetch(`${API_BASE_URL}/users/${id}`, {
+  const response = await authFetch(`${API_BASE_URL}/users/${id}`, {
     headers: getAuthHeaders(),
   });
 
@@ -50,7 +51,7 @@ export const getUserById = async (id) => {
 };
 
 export const updateUser = async (id, userData) => {
-  const response = await fetch(`${API_BASE_URL}/users/${id}`, {
+  const response = await authFetch(`${API_BASE_URL}/users/${id}`, {
     method: "PATCH",
     headers: getAuthHeaders(),
     body: JSON.stringify(userData),

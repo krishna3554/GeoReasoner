@@ -73,7 +73,7 @@ const updateUser = async (req, res) => {
        RETURNING id, name, email, role, is_active, created_at, updated_at`,
       [
         name || null,
-        email ? email.toLowerCase() : null,
+        email ? email.trim().toLowerCase() : null,
         role || null,
         is_active !== undefined ? is_active : null,
         id,
@@ -123,9 +123,10 @@ const createUser = async (req, res) => {
       });
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
     const existingUser = await pool.query(
       "SELECT id FROM users WHERE email = $1",
-      [email.toLowerCase()]
+      [normalizedEmail]
     );
 
     if (existingUser.rows.length > 0) {
@@ -141,8 +142,8 @@ const createUser = async (req, res) => {
        VALUES ($1, $2, $3, $4)
        RETURNING id, name, email, role, is_active, created_at, updated_at`,
       [
-        name,
-        email.toLowerCase(),
+        name.trim(),
+        normalizedEmail,
         passwordHash,
         role,
       ]

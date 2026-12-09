@@ -14,7 +14,7 @@ const login = async (req, res) => {
 
     const result = await pool.query(
       "SELECT id, name, email, password_hash, role, is_active FROM users WHERE email = $1",
-      [email.toLowerCase()]
+      [email.trim().toLowerCase()]
     );
 
     if (result.rows.length === 0) {

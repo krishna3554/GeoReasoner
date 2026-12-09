@@ -1,17 +1,16 @@
 import { useMemo,  useEffect, useState } from "react";
 import {
-  Ambulance,
   Box,
   CheckCircle2,
   ChevronDown,
   Clock3,
-  Droplets,
   Filter,
   MapPin,
   Package,
   Plus,
   Search,
   Shield,
+  Trash2,
   Truck,
   Users,
   X,
@@ -19,15 +18,19 @@ import {
 
 import {
   getResources,
+  updateResource,
+  deleteResource,
   createResource as createResourceAPI,
   getResourceAssignments,
   createResourceAssignment,
+  updateResourceAssignment,
   getAllAssignments,
   autoAllocateResources,
 } from "../api/resources";
 
 import { getIncidents } from "../api/incidents";
 import { getCertaintyMeta } from "../utils/certainty";
+import useEscapeKey from "../hooks/useEscapeKey";
 
 function Glass({ children, className = "" }) {
   return (
@@ -125,6 +128,9 @@ export default function Resources() {
   const [newCategory, setNewCategory] =
     useState("Rescue Teams");
   const [newType, setNewType] = useState("");
+  const [savingCoordinates, setSavingCoordinates] = useState(false);
+  const [newLatitude, setNewLatitude] = useState("");
+  const [newLongitude, setNewLongitude] = useState("");
   const [newLocation, setNewLocation] = useState("");
   const [newQuantity, setNewQuantity] = useState("");
 
@@ -132,6 +138,11 @@ export default function Resources() {
   const [allocating, setAllocating] = useState(false);
   const [allocationResult, setAllocationResult] = useState(null);
   const [allocationError, setAllocationError] = useState("");
+  const [updatingAssignmentId, setUpdatingAssignmentId] = useState(null);
+
+  useEscapeKey(Boolean(selectedResource), () => setSelectedResource(null));
+  useEscapeKey(showCreate, () => setShowCreate(false));
+  useEscapeKey(showAllocateModal, () => setShowAllocateModal(false));
 
   const openResourceDetails = async (resource) => {
     try {
@@ -198,7 +209,49 @@ export default function Resources() {
       setResources(formattedResources);
     } catch (err) {
       console.error("Failed to create assignment:", err);
-      alert(err.message || "Failed to assign resource");
+      setError(err.message || "Failed to assign resource");
+    }
+  };
+
+  const handleAssignmentStatus = async (assignmentId, nextStatus) => {
+    if (!selectedResource) return;
+    try {
+      setUpdatingAssignmentId(assignmentId);
+      setError("");
+      await updateResourceAssignment(assignmentId, { status: nextStatus });
+      const [assignments, formattedResources] = await Promise.all([
+        getResourceAssignments(selectedResource.resourceUuid),
+        fetchFormattedResources(),
+      ]);
+      const refreshed = formattedResources.find(
+        (r) => r.resourceUuid === selectedResource.resourceUuid
+      );
+      setSelectedResource({
+        ...(refreshed || selectedResource),
+        assignments,
+      });
+      setResources(formattedResources);
+    } catch (err) {
+      console.error("Failed to update assignment:", err);
+      setError(err.message || "Failed to update assignment");
+    } finally {
+      setUpdatingAssignmentId(null);
+    }
+  };
+
+  const handleDeleteSelectedResource = async () => {
+    if (!selectedResource) return;
+    if (!window.confirm(`Delete resource ${selectedResource.name}?`)) return;
+    try {
+      setError("");
+      await deleteResource(selectedResource.resourceUuid);
+      setResources((prev) =>
+        prev.filter((r) => r.resourceUuid !== selectedResource.resourceUuid)
+      );
+      setSelectedResource(null);
+    } catch (err) {
+      console.error("Failed to delete resource:", err);
+      setError(err.message || "Failed to delete resource");
     }
   };
 
@@ -282,7 +335,10 @@ export default function Resources() {
     setAllocating(true);
     setAllocationError("");
     try {
-      const result = await autoAllocateResources({ apply: true });
+      const result = await autoAllocateResources({
+        apply: true,
+        run_id: allocationResult?.run_id || undefined,
+      });
       setAllocationResult(result);
       await loadAllResourceData();
     } catch (err) {
@@ -399,6 +455,8 @@ export default function Resources() {
       category: newCategory,
       type: newType,
       location: newLocation,
+      latitude: newLatitude === "" ? null : Number(newLatitude),
+      longitude: newLongitude === "" ? null : Number(newLongitude),
       status: "Available",
       quantity: Number(newQuantity),
       description:
@@ -437,6 +495,8 @@ export default function Resources() {
 
   return (
     <div className="legacy-page h-screen overflow-hidden bg-[#020b13] text-slate-100">
+      {error && <div role="alert" className="operation-error">{error}</div>}
+      {loading && <p role="status">Loading resources…</p>}
       <main className="legacy-page flex h-screen min-h-0 flex-col overflow-hidden p-7">
         {/* =========================
             HEADER
@@ -461,7 +521,7 @@ export default function Resources() {
             <div className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_12px_#34d399]" />
 
             <span className="text-xs text-cyan-300">
-              RESOURCE NETWORK ONLINE
+              RESOURCE REGISTRY
             </span>
           </div>
         </div>
@@ -822,7 +882,7 @@ export default function Resources() {
                       </div>
                     </div>
 
-                    {/* UTILIZATION */}
+              {/* UTILIZATION */}
 
                     <div className="w-32 shrink-0">
                       <div className="mb-1 flex justify-between text-[9px] uppercase text-slate-600">
@@ -892,7 +952,13 @@ export default function Resources() {
 
       {selectedResource && (
         <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm">
-          <div className="flex h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] shadow-[0_0_70px_#22d3ee12]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedResource.name}
+            tabIndex={-1}
+            className="flex h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] shadow-[0_0_70px_#22d3ee12]"
+          >
             {/* HEADER */}
 
             <div className="flex shrink-0 items-start justify-between border-b border-cyan-400/10 px-6 py-5">
@@ -1005,6 +1071,73 @@ export default function Resources() {
                 <div className="text-sm font-semibold">
                   {selectedResource.location}
                 </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-3">
+                  <label className="text-xs">
+                    Latitude
+                    <input
+                      className="mt-1 w-full rounded border p-2 text-xs"
+                      type="number"
+                      min="-90"
+                      max="90"
+                      step="any"
+                      value={selectedResource.latitude ?? ""}
+                      onChange={(e) =>
+                        setSelectedResource({ ...selectedResource, latitude: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label className="text-xs">
+                    Longitude
+                    <input
+                      className="mt-1 w-full rounded border p-2 text-xs"
+                      type="number"
+                      min="-180"
+                      max="180"
+                      step="any"
+                      value={selectedResource.longitude ?? ""}
+                      onChange={(e) =>
+                        setSelectedResource({ ...selectedResource, longitude: e.target.value })
+                      }
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingCoordinates}
+                  className="mt-3 rounded-lg border border-cyan-400/20 bg-cyan-400/5 px-3 py-1.5 text-xs text-cyan-300 hover:bg-cyan-400/10"
+                  onClick={async () => {
+                    setSavingCoordinates(true);
+                    setError("");
+                    try {
+                      if (
+                        selectedResource.latitude === "" ||
+                        selectedResource.longitude === "" ||
+                        selectedResource.latitude == null ||
+                        selectedResource.longitude == null
+                      ) {
+                        throw new Error("Enter both coordinates.");
+                      }
+                      const saved = await updateResource(selectedResource.resourceUuid, {
+                        latitude: Number(selectedResource.latitude),
+                        longitude: Number(selectedResource.longitude),
+                      });
+                      setResources((previous) =>
+                        previous.map((r) =>
+                          r.resourceUuid === saved.id
+                            ? { ...r, latitude: saved.latitude, longitude: saved.longitude }
+                            : r
+                        )
+                      );
+                    } catch (e) {
+                      setError(e.message);
+                    } finally {
+                      setSavingCoordinates(false);
+                    }
+                  }}
+                >
+                  {savingCoordinates ? "Saving…" : "Save verified coordinates"}
+                </button>
               </div>
 
               {/* UTILIZATION */}
@@ -1167,6 +1300,37 @@ export default function Resources() {
                               {assignment.quantity}
                             </span>
                           </div>
+
+                          {!["Completed", "Cancelled"].includes(assignment.status) && (
+                            <div className="mt-3 flex flex-wrap gap-2 border-t border-white/10 pt-3">
+                              {assignment.status === "Assigned" && (
+                                <button
+                                  type="button"
+                                  disabled={updatingAssignmentId === assignment.id}
+                                  onClick={() => handleAssignmentStatus(assignment.id, "Dispatched")}
+                                  className="rounded border border-cyan-400/20 bg-cyan-400/5 px-2.5 py-1 text-xs text-cyan-300 hover:bg-cyan-400/10 disabled:opacity-50"
+                                >
+                                  Mark Dispatched
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={updatingAssignmentId === assignment.id}
+                                onClick={() => handleAssignmentStatus(assignment.id, "Completed")}
+                                className="rounded border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-xs text-emerald-400 hover:bg-emerald-400/20 disabled:opacity-50"
+                              >
+                                Complete
+                              </button>
+                              <button
+                                type="button"
+                                disabled={updatingAssignmentId === assignment.id}
+                                onClick={() => handleAssignmentStatus(assignment.id, "Cancelled")}
+                                className="rounded border border-red-400/20 bg-red-500/10 px-2.5 py-1 text-xs text-red-400 hover:bg-red-500/20 disabled:opacity-50"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -1220,12 +1384,23 @@ export default function Resources() {
                 Resource data operational
               </div>
 
-              <button
-                onClick={() => setSelectedResource(null)}
-                className="rounded-lg bg-cyan-400 px-5 py-2.5 text-xs font-semibold text-[#021018] transition hover:bg-cyan-300"
-              >
-                Close
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDeleteSelectedResource}
+                  className="flex items-center gap-1.5 rounded-lg border border-red-400/20 bg-red-500/5 px-3 py-2 text-xs text-red-400 hover:bg-red-500/10"
+                >
+                  <Trash2 size={13} />
+                  Delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedResource(null)}
+                  className="rounded-lg bg-cyan-400 px-5 py-2.5 text-xs font-semibold text-[#021018] transition hover:bg-cyan-300"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1237,7 +1412,13 @@ export default function Resources() {
 
       {showCreate && (
         <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl border border-cyan-400/20 bg-[#071522] p-6 shadow-[0_0_70px_#22d3ee12]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add Resource"
+            tabIndex={-1}
+            className="w-full max-w-lg rounded-2xl border border-cyan-400/20 bg-[#071522] p-6 shadow-[0_0_70px_#22d3ee12]"
+          >
             {/* HEADER */}
 
             <div className="mb-6 flex items-start justify-between">
@@ -1373,6 +1554,42 @@ export default function Resources() {
                   />
                 </div>
               </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-2 block text-[10px] uppercase tracking-wide text-slate-500">
+                    Latitude (WGS84)
+                  </label>
+                  <input
+                    type="number"
+                    min="-90"
+                    max="90"
+                    step="any"
+                    value={newLatitude}
+                    onChange={(e) => setNewLatitude(e.target.value)}
+                    placeholder="e.g. 19.0726"
+                    className="h-11 w-full rounded-lg border border-slate-700/60 bg-[#06131f] px-4 text-sm text-slate-200 outline-none placeholder:text-slate-600 focus:border-cyan-400/40"
+                  />
+                </div>
+                <div>
+                  <label className="mb-2 block text-[10px] uppercase tracking-wide text-slate-500">
+                    Longitude (WGS84)
+                  </label>
+                  <input
+                    type="number"
+                    min="-180"
+                    max="180"
+                    step="any"
+                    value={newLongitude}
+                    onChange={(e) => setNewLongitude(e.target.value)}
+                    placeholder="e.g. 72.8845"
+                    className="h-11 w-full rounded-lg border border-slate-700/60 bg-[#06131f] px-4 text-sm text-slate-200 outline-none placeholder:text-slate-600 focus:border-cyan-400/40"
+                  />
+                </div>
+              </div>
+              <p className="text-xs text-slate-500">
+                Verified coordinates are required for routing and automated allocation.
+              </p>
             </div>
 
             {/* FOOTER */}
@@ -1405,7 +1622,13 @@ export default function Resources() {
 
       {showAllocateModal && (
         <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm">
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] p-6 shadow-[0_0_70px_#22d3ee12]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Automated Resource Allocation"
+            tabIndex={-1}
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] p-6 shadow-[0_0_70px_#22d3ee12]"
+          >
             <div className="mb-4 flex items-start justify-between">
               <div>
                 <div className="mb-1 text-[10px] font-semibold tracking-[0.25em] text-cyan-400">

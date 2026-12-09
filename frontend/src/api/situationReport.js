@@ -28,3 +28,10 @@ export const generateSituationReport = async (payload = {}) => {
   }
   return data;
 };
+
+export const listSituationReports = async () => {
+  const response = await authFetch(`${API_BASE_URL}/situation-report`, { headers: getAuthHeaders() });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || "Failed to load report history");
+  return data;
+};

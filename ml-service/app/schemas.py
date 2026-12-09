@@ -34,8 +34,8 @@ class RouteRequest(BaseModel):
 class AllocationUnit(BaseModel):
     id: Union[str, int]
     name: Optional[str] = None
-    latitude: float
-    longitude: float
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
     capacity: int = Field(default=1, ge=1)
     status: Optional[str] = "Available"
     category: Optional[str] = None
@@ -44,8 +44,8 @@ class AllocationUnit(BaseModel):
 class AllocationIncident(BaseModel):
     id: Union[str, int]
     title: Optional[str] = None
-    latitude: float
-    longitude: float
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
     damage_class: Optional[DamageClass] = None
     severity: Optional[str] = "MEDIUM"
     certainty: Optional[CertaintyTier] = None

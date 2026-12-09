@@ -16,6 +16,7 @@ import {
   Zap,
 } from "lucide-react";
 import { checkProtocol, getProtocolChecks } from "../api/protocols";
+import useEscapeKey from "../hooks/useEscapeKey";
 
 function Glass({ children, className = "" }) {
   return (
@@ -27,26 +28,6 @@ function Glass({ children, className = "" }) {
   );
 }
 
-const SAMPLE_ACTIONS = [
-  {
-    label: "Flood ground rescue",
-    hazard_type: "flood",
-    damage_class: "major-damage",
-    proposed_action: "Deploy inflatable rescue boats and swift-water rescue teams before ground vehicles enter submerged streets",
-  },
-  {
-    label: "Earthquake building entry",
-    hazard_type: "earthquake",
-    damage_class: "destroyed",
-    proposed_action: "Send rescue crew into collapsed multi-storey structure without structural shoring or engineer clearance",
-  },
-  {
-    label: "Fire tender dispatch",
-    hazard_type: "fire",
-    damage_class: "major-damage",
-    proposed_action: "Dispatch fire tender with thermal imaging cameras and SCBA breathing apparatus for building fire rescue",
-  },
-];
 
 function complianceStyle(status) {
   switch (status) {
@@ -62,9 +43,9 @@ function complianceStyle(status) {
 function complianceLabel(status) {
   switch (status) {
     case "consistent":
-      return "Consistent (Confirmed)";
+      return "Advisory Match (Review Required)";
     case "flagged":
-      return "Flagged (Warning)";
+      return "Flagged (Constraint Review)";
     default:
       return "Insufficient Protocol Match (Unknown)";
   }
@@ -97,11 +78,11 @@ export default function Protocols() {
 
   const [selectedCheck, setSelectedCheck] = useState(null);
 
+  useEscapeKey(Boolean(selectedCheck), () => setSelectedCheck(null));
+
   const [hazardType, setHazardType] = useState("flood");
   const [damageClass, setDamageClass] = useState("major-damage");
-  const [proposedAction, setProposedAction] = useState(
-    "Deploy ground vehicle rescue team to flooded residential block"
-  );
+  const [proposedAction, setProposedAction] = useState("");
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState("");
   const [latestResult, setLatestResult] = useState(null);
@@ -195,17 +176,17 @@ export default function Protocols() {
         <div className="mb-5 flex shrink-0 items-start justify-between">
           <div>
             <div className="mb-2 text-[11px] font-semibold tracking-[0.28em] text-cyan-400">
-              GEOREASONER / NDMA PROTOCOL COMPLIANCE (RAG)
+              GEOREASONER / US GUIDANCE REVIEW
             </div>
             <h1 className="text-3xl font-semibold tracking-tight">Protocols</h1>
             <p className="mt-1 text-sm text-slate-500">
-              Verify proposed disaster-response actions against ingested NDMA guideline documents.
+              Verify proposed disaster-response actions against cited US public-safety guidance. Limited coverage; not operational certification.
             </p>
           </div>
 
           <div className="flex items-center gap-2 rounded-xl border border-cyan-400/20 bg-cyan-400/5 px-4 py-2.5">
             <div className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_12px_#34d399]" />
-            <span className="text-xs text-cyan-300">PROTOCOL RAG ONLINE</span>
+            <span className="text-xs text-cyan-300">SOURCE-GROUNDED REVIEW</span>
           </div>
         </div>
 
@@ -225,7 +206,7 @@ export default function Protocols() {
               <BookOpen size={18} className="text-cyan-400" />
             </div>
             <div className="text-3xl font-semibold">{checks.length}</div>
-            <div className="mt-1 text-xs text-cyan-400">Verified against NDMA corpus</div>
+            <div className="mt-1 text-xs text-cyan-400">Advisory consistency checks</div>
           </Glass>
 
           <Glass className="rounded-xl p-5">
@@ -267,29 +248,14 @@ export default function Protocols() {
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-[10px] font-semibold tracking-[0.2em] text-cyan-400">
-                LIVE PROTOCOL VERIFICATION
+                NDMA / OFFICIAL PROTOCOL RAG CHECK
               </div>
               <h2 className="mt-1 text-base font-semibold">
-                Check Proposed Action Against NDMA Protocols
+                Check Proposed Action Against Official Protocols
               </h2>
             </div>
 
-            <div className="flex flex-wrap gap-2">
-              {SAMPLE_ACTIONS.map((sample) => (
-                <button
-                  key={sample.label}
-                  type="button"
-                  onClick={() => {
-                    setHazardType(sample.hazard_type);
-                    setDamageClass(sample.damage_class);
-                    setProposedAction(sample.proposed_action);
-                  }}
-                  className="rounded-md border border-slate-700/60 bg-[#06131f] px-2.5 py-1 text-[10px] text-slate-300 hover:border-cyan-400/40"
-                >
-                  {sample.label}
-                </button>
-              ))}
-            </div>
+
           </div>
 
           <form onSubmit={handleRunCheck} className="grid grid-cols-1 gap-3 lg:grid-cols-12">
@@ -387,7 +353,7 @@ export default function Protocols() {
                     >
                       <div className="mb-2 flex items-center justify-between gap-2 text-[10px]">
                         <span className="mono font-semibold text-cyan-400">
-                          {cit.source} · Page {cit.page}
+                          {cit.source.startsWith("https://") ? <a href={cit.source} target="_blank" rel="noreferrer">{cit.source}</a> : cit.source} {cit.page > 0 && `· Page ${cit.page}`}
                         </span>
                         <span className="mono text-slate-500">
                           Relevance: {Math.round(Number(cit.relevance_score || 0) * 100)}%
@@ -459,7 +425,7 @@ export default function Protocols() {
                   {filteredChecks.length} protocol checks recorded
                 </p>
               </div>
-              <div className="text-xs text-slate-500">Grounded in NDMA PDFs</div>
+              <div className="text-xs text-slate-500">Cited US public-safety sources</div>
             </div>
           </div>
 
@@ -523,7 +489,7 @@ export default function Protocols() {
                 <BookOpen size={32} className="mx-auto mb-3 text-slate-700" />
                 <p className="text-sm text-slate-400">No protocol checks recorded yet</p>
                 <p className="mt-1 text-xs text-slate-600">
-                  Submit a proposed action above to verify compliance against NDMA guidelines.
+                  Submit a proposed action above to verify compliance against available guidance.
                 </p>
               </div>
             )}
@@ -534,7 +500,13 @@ export default function Protocols() {
       {/* DETAILS MODAL */}
       {selectedCheck && (
         <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm">
-          <div className="flex h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] shadow-[0_0_70px_#22d3ee12]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedCheck.proposed_action}
+            tabIndex={-1}
+            className="flex h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] shadow-[0_0_70px_#22d3ee12]"
+          >
             <div className="flex shrink-0 items-start justify-between border-b border-cyan-400/10 px-6 py-5">
               <div>
                 <div className="mb-1 text-[10px] font-semibold tracking-[0.25em] text-cyan-400">
@@ -577,7 +549,7 @@ export default function Protocols() {
                     >
                       <div className="mb-2 flex items-center justify-between text-xs">
                         <span className="mono font-semibold text-cyan-400">
-                          {cit.source} — Page {cit.page}
+                          {cit.source.startsWith("https://") ? <a href={cit.source} target="_blank" rel="noreferrer">{cit.source}</a> : cit.source} {cit.page > 0 && `· Page ${cit.page}`}
                         </span>
                         <span className="mono text-slate-500">
                           Relevance: {Math.round(Number(cit.relevance_score || 0) * 100)}%
@@ -593,7 +565,7 @@ export default function Protocols() {
             <div className="flex shrink-0 items-center justify-between border-t border-cyan-400/10 px-6 py-4">
               <div className="flex items-center gap-2 text-[10px] text-emerald-400">
                 <CheckCircle2 size={14} />
-                Grounded in ingested NDMA protocol documents
+                Limited guidance corpus; follow local incident command
               </div>
               <button
                 onClick={() => setSelectedCheck(null)}

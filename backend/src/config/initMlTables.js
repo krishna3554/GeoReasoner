@@ -4,6 +4,8 @@ let initialized = false;
 
 async function ensureMlTables() {
   if (initialized) return;
+  await pool.query("ALTER TABLE resources ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION, ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION");
+
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS damage_analyses (
@@ -113,6 +115,8 @@ async function ensureMlTables() {
     // Ignore if resource_assignments doesn't exist yet in partial setups
   }
 
+  await pool.query("ALTER TABLE damage_analyses ALTER COLUMN affected_people DROP NOT NULL, ALTER COLUMN affected_people DROP DEFAULT");
+  await pool.query("ALTER TABLE incidents ALTER COLUMN affected_people DROP NOT NULL, ALTER COLUMN affected_people DROP DEFAULT");
   initialized = true;
 }
 

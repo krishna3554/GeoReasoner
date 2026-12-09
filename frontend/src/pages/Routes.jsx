@@ -10,11 +10,14 @@ import {
   Route as RouteIcon,
   Search,
   ShieldAlert,
+  Trash2,
   Truck,
   X,
 } from "lucide-react";
-import { getRoutes, planRoute as planRouteApi } from "../api/routes";
+import { deleteRoute, getRoutes, planRoute as planRouteApi } from "../api/routes";
+import { getIncidents } from "../api/incidents";
 import { getCertaintyMeta } from "../utils/certainty";
+import useEscapeKey from "../hooks/useEscapeKey";
 
 function Glass({ children, className = "" }) {
   return (
@@ -73,24 +76,33 @@ export default function Routes() {
   const [selectedRoute, setSelectedRoute] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
   const [planning, setPlanning] = useState(false);
+  const [incidents, setIncidents] = useState([]);
+  const [newIncidentId, setNewIncidentId] = useState("");
+
+  useEscapeKey(Boolean(selectedRoute), () => setSelectedRoute(null));
+  useEscapeKey(showCreate, () => setShowCreate(false));
 
   const [newName, setNewName] = useState("");
-  const [newSource, setNewSource] = useState("Rescue Unit 01");
-  const [newDestination, setNewDestination] = useState("Riverside Incident");
+  const [newSource, setNewSource] = useState("");
+  const [newDestination, setNewDestination] = useState("");
   const [newPriority, setNewPriority] = useState("High");
   const [newAlgorithm, setNewAlgorithm] = useState("astar");
-  const [startLat, setStartLat] = useState("19.0650");
-  const [startLon, setStartLon] = useState("72.8710");
-  const [endLat, setEndLat] = useState("19.0780");
-  const [endLon, setEndLon] = useState("72.8820");
+  const [startLat, setStartLat] = useState("");
+  const [startLon, setStartLon] = useState("");
+  const [endLat, setEndLat] = useState("");
+  const [endLon, setEndLon] = useState("");
 
   useEffect(() => {
     const load = async () => {
       try {
         setLoading(true);
         setError("");
-        const data = await getRoutes();
+        const [data, incData] = await Promise.all([
+          getRoutes(),
+          getIncidents().catch(() => ({ incidents: [] })),
+        ]);
         setRoutes(data.routes || []);
+        setIncidents(incData.incidents || []);
       } catch (err) {
         console.error("Failed to fetch routes:", err);
         setError(err.message || "Failed to load routes");
@@ -168,6 +180,7 @@ export default function Routes() {
         priority: newPriority,
         status: "Active",
         algorithm: newAlgorithm,
+        incident_id: newIncidentId || undefined,
       });
 
       if (data.route) {
@@ -177,11 +190,25 @@ export default function Routes() {
 
       setShowCreate(false);
       setNewName("");
+      setNewIncidentId("");
     } catch (err) {
       console.error("Create route error:", err);
       setError(err.message || "Failed to create route");
     } finally {
       setPlanning(false);
+    }
+  };
+
+  const handleDeleteRoute = async (route) => {
+    if (!route || !window.confirm(`Delete route ${route.name}?`)) return;
+    try {
+      setError("");
+      await deleteRoute(route.dbId || route.id);
+      setRoutes((prev) => prev.filter((item) => item.id !== route.id));
+      setSelectedRoute(null);
+    } catch (err) {
+      console.error("Delete route error:", err);
+      setError(err.message || "Failed to delete route");
     }
   };
 
@@ -202,7 +229,7 @@ export default function Routes() {
 
           <div className="flex items-center gap-2 rounded-xl border border-cyan-400/20 bg-cyan-400/5 px-4 py-2.5">
             <div className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_12px_#34d399]" />
-            <span className="text-xs text-cyan-300">ROUTE ENGINE ONLINE</span>
+            <span className="text-xs text-cyan-300">ROAD NETWORK ROUTING</span>
           </div>
         </div>
 
@@ -404,6 +431,9 @@ export default function Routes() {
                           {route.status}
                         </span>
                         <span className={certMeta.badgeClass}>{certMeta.label}</span>
+                        <span className="mono rounded border border-slate-700 px-2 py-0.5 text-[10px] text-slate-400">
+                          {route.graph_source || "source unknown"}
+                        </span>
                       </div>
 
                       <div className="mt-2 flex items-center gap-4 text-xs text-slate-500">
@@ -470,7 +500,13 @@ export default function Routes() {
         const certMeta = getCertaintyMeta(selectedRoute.certainty, selectedRoute.confidence);
         return (
           <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm">
-            <div className={`flex h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] shadow-[0_0_70px_#22d3ee12] ${certMeta.cardClass}`}>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={selectedRoute.name}
+              tabIndex={-1}
+              className={`flex h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] shadow-[0_0_70px_#22d3ee12] ${certMeta.cardClass}`}
+            >
               <div className="flex shrink-0 items-start justify-between border-b border-cyan-400/10 px-6 py-5">
                 <div>
                   <div className="mb-2 text-[10px] font-semibold tracking-[0.25em] text-cyan-400">
@@ -622,6 +658,15 @@ export default function Routes() {
 
                 <div className="flex gap-2">
                   <button
+                    type="button"
+                    onClick={() => handleDeleteRoute(selectedRoute)}
+                    className="flex items-center gap-2 rounded-lg border border-red-400/20 bg-red-500/5 px-3 py-2.5 text-xs text-red-400 transition hover:bg-red-500/10"
+                  >
+                    <Trash2 size={14} />
+                    Delete
+                  </button>
+
+                  <button
                     onClick={() => planRoute(selectedRoute)}
                     disabled={planning}
                     className="flex items-center gap-2 rounded-lg border border-cyan-400/20 bg-cyan-400/5 px-4 py-2.5 text-xs text-cyan-300 transition hover:bg-cyan-400/10 disabled:cursor-not-allowed disabled:opacity-50"
@@ -646,7 +691,13 @@ export default function Routes() {
       {/* CREATE ROUTE MODAL */}
       {showCreate && (
         <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl border border-cyan-400/20 bg-[#071522] p-6 shadow-[0_0_70px_#22d3ee12]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create and Plan Safe Route"
+            tabIndex={-1}
+            className="w-full max-w-lg rounded-2xl border border-cyan-400/20 bg-[#071522] p-6 shadow-[0_0_70px_#22d3ee12]"
+          >
             <div className="mb-6 flex items-start justify-between">
               <div>
                 <div className="mb-2 text-[10px] font-semibold tracking-[0.25em] text-cyan-400">
@@ -666,6 +717,24 @@ export default function Routes() {
             </div>
 
             <div className="space-y-4">
+              <div>
+                <label className="mb-2 block text-[10px] uppercase tracking-wide text-slate-500">
+                  Linked Incident (optional)
+                </label>
+                <select
+                  value={newIncidentId}
+                  onChange={(e) => setNewIncidentId(e.target.value)}
+                  className="h-11 w-full rounded-lg border border-slate-700/60 bg-[#06131f] px-3 text-sm text-slate-300 outline-none"
+                >
+                  <option value="">Unlinked corridor</option>
+                  {incidents.map((inc) => (
+                    <option key={inc.id} value={inc.id}>
+                      {inc.incident_code} — {inc.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label className="mb-2 block text-[10px] uppercase tracking-wide text-slate-500">
                   Route Name

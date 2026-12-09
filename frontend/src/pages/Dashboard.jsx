@@ -1,29 +1,441 @@
-import { useState } from "react";
-import { AlertTriangle, Bell, ChevronDown, CircleHelp, CloudRain, Crosshair, Filter, Layers, MapPin, Navigation, Radio, Search, ShieldCheck, Truck, Users, X } from "lucide-react";
-import { Circle, MapContainer, Polygon, Polyline, TileLayer, useMap } from "react-leaflet";
-import "leaflet/dist/leaflet.css";
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  AlertTriangle,
+  Building2,
+  Filter,
+  MapPin,
+  RefreshCw,
+  Route as RouteIcon,
+  ShieldCheck,
+  Truck,
+} from "lucide-react";
+import OperationalMap from "../components/OperationalMap";
+import useOperations from "../hooks/useOperations";
+import { coordinates } from "../utils/coordinates";
+import { getCertaintyMeta } from "../utils/certainty";
+import "../components/operations.css";
 
-const incidents = [
-  { id: "INC-2407", name: "Riverside flood risk", place: "Kurla West, Mumbai", severity: "major", confidence: "confirmed", time: "20:18", affected: 4300, coords: [19.078, 72.87] },
-  { id: "INC-2406", name: "Road collapse at Bridge A", place: "Sion East, Mumbai", severity: "destroyed", confidence: "confirmed", time: "19:47", affected: 680, coords: [19.065, 72.885] },
-  { id: "INC-2405", name: "Building damage assessment", place: "Dharavi, Mumbai", severity: "minor", confidence: "likely", time: "19:32", affected: 210, coords: [19.043, 72.854] },
-];
-const sev = { none: "#4F7A5E", minor: "#C99A2E", major: "#C4591F", destroyed: "#9B2E1F" };
-function Recenter() { const map = useMap(); return <button aria-label="Recenter map" onClick={() => map.setView([19.076, 72.877], 12)} className="map-control"><Crosshair size={16} /></button>; }
-function ConfidenceMark({ confidence }) { return <span className={`confidence confidence-${confidence}`}><span className="confidence-dot" />{confidence}</span>; }
-function Metric({ icon: Icon, label, value, note, tone = "ink" }) { return <div className="metric-card"><div className={`metric-icon metric-${tone}`}><Icon size={18} /></div><div><p>{label}</p><strong className="mono">{value}</strong><small>{note}</small></div></div>; }
+function severityColor(sev) {
+  switch ((sev || "").toUpperCase()) {
+    case "HIGH":
+    case "SEVERE":
+      return "var(--sev-destroyed)";
+    case "MEDIUM":
+      return "var(--sev-major)";
+    default:
+      return "var(--sev-minor)";
+  }
+}
 
 export default function Dashboard() {
-  const [selected, setSelected] = useState(incidents[0]); const [mapMode, setMapMode] = useState("street"); const [confidence, setConfidence] = useState("all");
-  const visibleIncidents = confidence === "all" ? incidents : incidents.filter((item) => item.confidence === confidence);
-  return <div className="dashboard-page">
-    <header className="topbar"><div className="topbar-brand"><div className="brand-mark">G</div><div><strong>GeoReasoner</strong><span>National response intelligence</span></div></div><div className="topbar-center"><span className="live-dot" /> LIVE RESPONSE <span className="topbar-divider" /> <span className="mono">21 OCT 2026 · 20:42 IST</span></div><div className="topbar-actions"><button aria-label="Search"><Search size={18} /></button><button aria-label="Notifications" className="notification"><Bell size={18} /><i /></button><div className="profile">RS</div></div></header>
-    <main className="dashboard-content">
-      <div className="page-heading"><div><p className="eyebrow"><Radio size={13} /> MAHARASHTRA RESPONSE CELL</p><h1>Situation overview</h1><p className="lede">Live damage intelligence for Mumbai and surrounding districts.</p></div><button className="outline-button"><CircleHelp size={16} /> Response protocol <ChevronDown size={15} /></button></div>
-      <section className="metric-grid"><Metric icon={AlertTriangle} label="Active incidents" value="12" note="3 need attention" tone="action" /><Metric icon={Navigation} label="Blocked roads" value="07" note="2 newly reported" tone="major" /><Metric icon={Truck} label="Units deployed" value="18" note="4 en route" tone="route" /><Metric icon={Users} label="People affected" value="236" note="Across 8 locations" tone="minor" /><div className="confidence-summary"><div className="summary-top"><ShieldCheck size={18} /><span>Assessment confidence</span><strong className="mono">87%</strong></div><div className="confidence-bar"><span /></div><div className="summary-foot"><span>12 confirmed</span><span>4 likely</span><span>2 unknown</span></div></div></section>
-      <section className="map-layout"><div className="map-panel"><div className="map-header"><div><div className="panel-kicker"><MapPin size={14} /> LIVE DAMAGE MAP</div><h2>Greater Mumbai response area</h2></div><div className="map-actions"><button className={mapMode === "street" ? "active" : ""} onClick={() => setMapMode("street")}>Street</button><button className={mapMode === "satellite" ? "active" : ""} onClick={() => setMapMode("satellite")}>Satellite</button><button aria-label="Map layers"><Layers size={15} /></button></div></div><div className="map-wrap"><MapContainer center={[19.076, 72.877]} zoom={12} zoomControl={false} className="response-map"><TileLayer url={mapMode === "satellite" ? "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" : "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"} attribution="&copy; OpenStreetMap contributors" /><Recenter /><Polygon positions={[[19.095,72.85],[19.105,72.865],[19.095,72.885],[19.075,72.895],[19.055,72.885],[19.05,72.865],[19.065,72.85],[19.08,72.842]]} pathOptions={{ color: sev.major, fillColor: sev.major, fillOpacity: .2, weight: 2, dashArray: "8 5" }} /><Polyline positions={[[19.035,72.845],[19.05,72.855],[19.065,72.87],[19.078,72.87]]} pathOptions={{ color: "#1E5C45", weight: 4, opacity: .9 }} />{visibleIncidents.map((item) => <Circle key={item.id} center={item.coords} radius={250} eventHandlers={{ click: () => setSelected(item) }} pathOptions={{ color: sev[item.severity], fillColor: sev[item.severity], fillOpacity: item.confidence === "confirmed" ? .8 : .35, weight: 3, dashArray: item.confidence === "likely" ? "7 6" : undefined }} />)}</MapContainer><div className="map-legend"><div><span className="legend-fill" /> Major damage</div><div><span className="legend-route" /> Clear route</div><div><span className="legend-dashed" /> Likely</div></div><div className="map-status"><span className="live-dot" /> Updated 18 seconds ago</div></div></div>
-        <aside className="context-panel"><div className="context-heading"><div><p className="panel-kicker">SELECTED INCIDENT</p><h2>{selected.name}</h2></div><button aria-label="Close incident" onClick={() => setSelected(incidents[0])}><X size={17} /></button></div><p className="location"><MapPin size={14} /> {selected.place}</p><div className="incident-tags"><span className="severity-tag" style={{ color: sev[selected.severity], borderColor: sev[selected.severity] }}>{selected.severity} priority</span><ConfidenceMark confidence={selected.confidence} /></div><div className="incident-time"><span>Reported</span><span className="mono">Today, {selected.time}</span></div><div className="detail-grid"><div><span>People affected</span><strong className="mono">{selected.affected.toLocaleString()}</strong></div><div><span>Water level</span><strong className="mono">2.4 m</strong></div><div><span>AI confidence</span><strong className="mono">91%</strong></div><div><span>Nearest unit</span><strong className="mono">NDRF-03</strong></div></div><div className="recommendation"><div className="recommendation-label"><ShieldCheck size={15} /> RECOMMENDED ACTION</div><p>Deploy Rescue Unit 03 via Route B. Road access is clear and team ETA is 12 minutes.</p><button className="action-button">Dispatch unit <Navigation size={15} /></button></div><div className="context-divider" /><div className="panel-kicker">RECENT INCIDENTS <span className="count">{incidents.length}</span></div><div className="incident-list">{incidents.map((item) => <button key={item.id} className={`incident-row ${selected.id === item.id ? "selected" : ""}`} onClick={() => setSelected(item)}><span className="incident-severity" style={{ background: sev[item.severity] }} /><span><strong>{item.name}</strong><small>{item.place}</small></span><span className="mono incident-row-time">{item.time}</span></button>)}</div></aside></section>
-      <footer className="filter-strip"><div className="filter-title"><Filter size={15} /> MAP FILTERS</div><div className="filter-group"><span>Severity</span><button className="filter-chip active">All <ChevronDown size={13} /></button></div><div className="filter-group"><span>Confidence</span><select value={confidence} onChange={(e) => setConfidence(e.target.value)}><option value="all">All assessments</option><option value="confirmed">Confirmed</option><option value="likely">Likely</option></select></div><div className="filter-group"><span>Time window</span><button className="filter-chip">Last 24 hours <ChevronDown size={13} /></button></div><div className="filter-end"><CloudRain size={17} /><span>Heavy rain · 24°C</span><span className="mono">MONSOON ALERT 02</span></div></footer>
-    </main>
-  </div>;
+  const data = useOperations();
+  const [selectedId, setSelectedId] = useState(null);
+  const [search, setSearch] = useState("");
+  const [severityFilter, setSeverityFilter] = useState("ALL");
+  const [statusFilter, setStatusFilter] = useState("ALL");
+
+  const filteredIncidents = useMemo(() => {
+    return data.incidents.filter((inc) => {
+      const q = search.trim().toLowerCase();
+      const matchesSearch =
+        !q ||
+        `${inc.title || ""} ${inc.location || ""} ${inc.incident_code || ""}`
+          .toLowerCase()
+          .includes(q);
+      const matchesSev = severityFilter === "ALL" || inc.severity === severityFilter;
+      const matchesStatus = statusFilter === "ALL" || inc.status === statusFilter;
+      return matchesSearch && matchesSev && matchesStatus;
+    });
+  }, [data.incidents, search, severityFilter, statusFilter]);
+
+  const selectedIncident =
+    filteredIncidents.find((i) => String(i.id) === String(selectedId)) ||
+    filteredIncidents[0] ||
+    null;
+
+  const activeIncidents = data.incidents.filter(
+    (i) => !["Closed", "Resolved"].includes(i.status)
+  ).length;
+
+  const blockedRoutes = data.routes.filter(
+    (r) => r.roadStatus && r.roadStatus !== "Clear"
+  ).length;
+
+  const deployedResources = data.resources.filter(
+    (r) => ["Deployed", "En Route"].includes(r.status)
+  ).length;
+
+  const certaintyStats = useMemo(() => {
+    let confirmed = 0;
+    let likely = 0;
+    let unknown = 0;
+    let confSum = 0;
+    let confCount = 0;
+
+    for (const a of data.analyses) {
+      const breakdown = a.summary?.counts_by_certainty;
+      if (breakdown) {
+        confirmed += Number(breakdown.confirmed || 0);
+        likely += Number(breakdown.likely || 0);
+        unknown += Number(breakdown.unknown || 0);
+      } else if (a.certainty === "confirmed") {
+        confirmed += 1;
+      } else if (a.certainty === "likely") {
+        likely += 1;
+      } else {
+        unknown += 1;
+      }
+      if (a.confidence_score !== undefined && a.confidence_score !== null) {
+        confSum += Number(a.confidence_score);
+        confCount += 1;
+      }
+    }
+
+    const total = confirmed + likely + unknown;
+    const avgPct =
+      confCount > 0
+        ? Math.round((confSum / confCount) * 100)
+        : null;
+    const barPct = total > 0 ? Math.round(((confirmed + likely * 0.5) / total) * 100) : 0;
+    return { confirmed, likely, unknown, avgPct, barPct };
+  }, [data.analyses]);
+
+  const selectedCert = selectedIncident
+    ? getCertaintyMeta(
+        selectedIncident.confidence == null
+          ? "unknown"
+          : Number(selectedIncident.confidence) >= 75
+          ? "confirmed"
+          : Number(selectedIncident.confidence) >= 45
+          ? "likely"
+          : "unknown",
+        selectedIncident.confidence == null
+          ? null
+          : Number(selectedIncident.confidence) / 100
+      )
+    : null;
+
+  return (
+    <div className="dashboard-page">
+      <header className="topbar">
+        <div className="topbar-brand">
+          <span className="brand-mark">G</span>
+          <div>
+            <strong>GeoReasoner</strong>
+            <span>Response Workspace</span>
+          </div>
+        </div>
+        <div className="topbar-center">
+          <span className="live-dot" />
+          <span>SAVED OPERATIONS</span>
+          <span className="topbar-divider" />
+          <span className="mono">
+            {data.updated ? `SYNCED ${data.updated.toLocaleTimeString()}` : "SYNCING…"}
+          </span>
+        </div>
+        <div className="topbar-actions">
+          <button
+            type="button"
+            className="outline-button"
+            disabled={data.loading}
+            onClick={data.refresh}
+          >
+            <RefreshCw size={14} />
+            {data.loading ? "Refreshing…" : "Refresh data"}
+          </button>
+        </div>
+      </header>
+
+      <div className="dashboard-content">
+        <section className="page-heading">
+          <div>
+            <p className="eyebrow">
+              <span className="live-dot" />
+              INDIA / REGIONAL RESPONSE CELL
+            </p>
+            <h1>Situation overview</h1>
+            <p className="lede">
+              Live database telemetry across recorded incidents, bi-temporal assessments, road plans, and response units.
+            </p>
+          </div>
+          <Link className="outline-button" style={{ textDecoration: "none" }} to="/reports">
+            Situation reports →
+          </Link>
+        </section>
+
+        {data.errors.length > 0 && (
+          <div role="alert" className="operation-error">
+            Some operational feeds could not be loaded: {data.errors.join(" · ")}
+          </div>
+        )}
+
+        <section className="metric-grid">
+          <article className="metric-card">
+            <div className="metric-icon metric-action">
+              <AlertTriangle size={18} />
+            </div>
+            <div>
+              <p>Active incidents</p>
+              <strong>{data.loading ? "—" : activeIncidents}</strong>
+              <small>{data.incidents.length} total recorded</small>
+            </div>
+          </article>
+
+          <article className="metric-card">
+            <div className="metric-icon metric-major">
+              <Building2 size={18} />
+            </div>
+            <div>
+              <p>Damage analyses</p>
+              <strong>{data.loading ? "—" : data.analyses.length}</strong>
+              <small>Model footprints saved</small>
+            </div>
+          </article>
+
+          <article className="metric-card">
+            <div className="metric-icon metric-route">
+              <Truck size={18} />
+            </div>
+            <div>
+              <p>Registered units</p>
+              <strong>{data.loading ? "—" : data.resources.length}</strong>
+              <small>{deployedResources} deployed / en route</small>
+            </div>
+          </article>
+
+          <article className="metric-card">
+            <div className="metric-icon metric-minor">
+              <RouteIcon size={18} />
+            </div>
+            <div>
+              <p>Saved routes</p>
+              <strong>{data.loading ? "—" : data.routes.length}</strong>
+              <small>{blockedRoutes} flagged / blocked</small>
+            </div>
+          </article>
+
+          <article className="confidence-summary">
+            <div className="summary-top">
+              <ShieldCheck size={17} />
+              <span>Assessment confidence</span>
+              <strong>
+                {data.loading
+                  ? "—"
+                  : certaintyStats.avgPct !== null
+                  ? `${certaintyStats.avgPct}%`
+                  : "N/A"}
+              </strong>
+            </div>
+            <div className="confidence-bar">
+              <span style={{ width: `${certaintyStats.barPct}%` }} />
+            </div>
+            <div className="summary-foot">
+              <span>{certaintyStats.confirmed} confirmed</span>
+              <span>{certaintyStats.likely} likely</span>
+              <span>{certaintyStats.unknown} unknown</span>
+            </div>
+          </article>
+        </section>
+
+        <section className="map-layout">
+          <OperationalMap
+            {...data}
+            incidents={filteredIncidents}
+            focus={selectedIncident ? coordinates(selectedIncident) : null}
+            onSelectIncident={(inc) => setSelectedId(inc.id)}
+          />
+
+          <aside className="context-panel">
+            {selectedIncident ? (
+              <>
+                <div className="context-heading">
+                  <div>
+                    <p className="panel-kicker">SELECTED INCIDENT · {selectedIncident.incident_code}</p>
+                    <h2>{selectedIncident.title || selectedIncident.incident_code}</h2>
+                  </div>
+                </div>
+                <p className="location">
+                  <MapPin size={14} />
+                  <span>{selectedIncident.location || "Location unspecified"}</span>
+                </p>
+
+                <div className="incident-tags">
+                  <span
+                    className="severity-tag"
+                    style={{
+                      borderColor: severityColor(selectedIncident.severity),
+                      color: severityColor(selectedIncident.severity),
+                    }}
+                  >
+                    {selectedIncident.severity || "LOW"}
+                  </span>
+                  {selectedCert && (
+                    <span className={selectedCert.badgeClass}>
+                      <span className="confidence-dot" />
+                      {selectedCert.label}
+                    </span>
+                  )}
+                </div>
+
+                <div className="incident-time">
+                  <span>Recorded</span>
+                  <span className="mono">
+                    {selectedIncident.created_at
+                      ? new Date(selectedIncident.created_at).toLocaleString()
+                      : "Unknown"}
+                  </span>
+                </div>
+
+                <div className="detail-grid">
+                  <div>
+                    <span>Status</span>
+                    <strong>{selectedIncident.status}</strong>
+                  </div>
+                  <div>
+                    <span>Hazard type</span>
+                    <strong>{selectedIncident.type || "Unspecified"}</strong>
+                  </div>
+                  <div>
+                    <span>AI damage</span>
+                    <strong>{selectedIncident.ai_damage_level || "Not assessed"}</strong>
+                  </div>
+                  <div>
+                    <span>Coordinates</span>
+                    <strong>
+                      {coordinates(selectedIncident)
+                        ? coordinates(selectedIncident).map((c) => Number(c).toFixed(3)).join(", ")
+                        : "Unlocated"}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="recommendation">
+                  <div className="recommendation-label">RECOMMENDED NEXT STEP</div>
+                  <p>
+                    {selectedIncident.ai_recommendation ||
+                      "Run pre/post imagery assessment or verify road access before dispatch."}
+                  </p>
+                  <Link
+                    to="/damage-analysis"
+                    className="action-button"
+                    style={{ textDecoration: "none" }}
+                  >
+                    Open Damage Analysis →
+                  </Link>
+                </div>
+              </>
+            ) : (
+              <div>
+                <p className="panel-kicker">INCIDENT CONTEXT</p>
+                <h2>No matching incidents</h2>
+                <p className="lede" style={{ marginBottom: 14 }}>
+                  {data.loading
+                    ? "Loading recorded incidents…"
+                    : "Record an incident or adjust filters to inspect operational details."}
+                </p>
+                <Link
+                  to="/incidents"
+                  className="action-button"
+                  style={{ textDecoration: "none" }}
+                >
+                  Open Incidents →
+                </Link>
+              </div>
+            )}
+
+            <div className="context-divider" />
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <span className="panel-kicker" style={{ margin: 0 }}>
+                RECORDED INCIDENTS <span className="count">{filteredIncidents.length}</span>
+              </span>
+              <Link to="/incidents" style={{ fontSize: 12, color: "var(--action)" }}>
+                Manage all
+              </Link>
+            </div>
+
+            <div className="incident-list">
+              {filteredIncidents.slice(0, 5).map((inc) => (
+                <button
+                  type="button"
+                  key={inc.id}
+                  className={`incident-row ${
+                    selectedIncident?.id === inc.id ? "selected" : ""
+                  }`}
+                  onClick={() => setSelectedId(inc.id)}
+                >
+                  <span
+                    className="incident-severity"
+                    style={{ background: severityColor(inc.severity) }}
+                  />
+                  <div>
+                    <strong>{inc.title || inc.incident_code}</strong>
+                    <small>
+                      {inc.location} · {inc.status}
+                    </small>
+                  </div>
+                  <span className="incident-row-time mono">{inc.incident_code}</span>
+                </button>
+              ))}
+            </div>
+          </aside>
+        </section>
+
+        <section className="filter-strip">
+          <div className="filter-title">
+            <Filter size={14} />
+            <span>FILTER FEED</span>
+          </div>
+          <div className="filter-group" style={{ flexWrap: "wrap" }}>
+            <input
+              aria-label="Filter incidents by title or location"
+              placeholder="Search title or location…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              style={{ padding: "6px 10px", fontSize: 12 }}
+            />
+            <select
+              aria-label="Filter by severity"
+              value={severityFilter}
+              onChange={(e) => setSeverityFilter(e.target.value)}
+            >
+              <option value="ALL">Severity: All</option>
+              <option value="HIGH">HIGH</option>
+              <option value="MEDIUM">MEDIUM</option>
+              <option value="LOW">LOW</option>
+            </select>
+            <select
+              aria-label="Filter by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+            >
+              <option value="ALL">Status: All</option>
+              <option value="Active">Active</option>
+              <option value="Investigating">Investigating</option>
+              <option value="Monitoring">Monitoring</option>
+              <option value="Resolved">Resolved</option>
+            </select>
+            {(search || severityFilter !== "ALL" || statusFilter !== "ALL") && (
+              <button
+                type="button"
+                className="filter-chip"
+                onClick={() => {
+                  setSearch("");
+                  setSeverityFilter("ALL");
+                  setStatusFilter("ALL");
+                }}
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+          <div className="filter-end">
+            <span className="mono">
+              Showing {filteredIncidents.length} of {data.incidents.length} incidents
+            </span>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
 }

@@ -1,7 +1,8 @@
+import { authFetch } from "./session";
 const API_BASE_URL = "http://localhost:5000/api";
 
 export const login = async (email, password) => {
-  const response = await fetch(`${API_BASE_URL}/auth/login`, {
+  const response = await authFetch(`${API_BASE_URL}/auth/login`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -24,7 +25,7 @@ export const login = async (email, password) => {
 export const getCurrentUser = async () => {
   const token = localStorage.getItem("token");
 
-  const response = await fetch(`${API_BASE_URL}/auth/me`, {
+  const response = await authFetch(`${API_BASE_URL}/auth/me`, {
     headers: {
       Authorization: `Bearer ${token}`,
     },

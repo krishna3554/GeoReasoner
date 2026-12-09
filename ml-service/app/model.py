@@ -57,7 +57,7 @@ class DamageModelRunner:
         if not self.model_path.exists():
             raise FileNotFoundError(f"Checkpoint not found at {self.model_path}")
 
-        ckpt = torch.load(str(self.model_path), map_location=self.device, weights_only=False)
+        ckpt = torch.load(str(self.model_path), map_location=self.device, weights_only=True)
         class_names = list(ckpt["class_names"])
         model = BiTemporalDamageNet(num_classes=len(class_names))
         model.load_state_dict(ckpt["model_state"])

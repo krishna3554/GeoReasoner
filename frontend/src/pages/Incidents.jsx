@@ -13,7 +13,6 @@ import {
   X,
   BrainCircuit,
   Upload,
-  Image as ImageIcon,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -26,96 +25,8 @@ import {
   updateIncident,
   deleteIncident
 } from "../api/incidents";
+import useEscapeKey from "../hooks/useEscapeKey";
 
-const incidentsData = [
-  {
-    id: "INC-001",
-    title: "Flood Risk — Riverside",
-    type: "Flood",
-    severity: "HIGH",
-    status: "Active",
-    location: "Riverside District",
-    confidence: 91,
-    affected: 4300,
-    time: "8 min ago",
-    unit: "Rescue Unit 03",
-    description:
-      "Severe flooding detected in low-lying areas with multiple road blockages affecting evacuation.",
-    image: "/images/flood-incident.jpg",
-    insights: [
-      "Severe flooding detected in low-lying areas",
-      "Multiple road blockages affecting evacuation",
-      "Increased risk of building collapse",
-    ],
-    recommendation: "Deploy Rescue Unit 03 via Route B.",
-  },
-  {
-    id: "INC-002",
-    title: "Building Damage — Eastwood",
-    type: "Structural",
-    severity: "MEDIUM",
-    status: "Investigating",
-    location: "Eastwood Area",
-    confidence: 87,
-    affected: 680,
-    time: "21 min ago",
-    unit: "Rescue Unit 01",
-    description:
-      "Possible structural damage detected across multiple buildings following the disaster event.",
-    image: "/images/building-damage.jpg",
-    insights: [
-      "Visible structural damage detected",
-      "Several buildings require inspection",
-      "Potential secondary collapse risk",
-    ],
-    recommendation:
-      "Deploy structural assessment team to Eastwood.",
-  },
-  {
-    id: "INC-003",
-    title: "Road Blocked — Bridge A",
-    type: "Infrastructure",
-    severity: "MEDIUM",
-    status: "Active",
-    location: "Bridge A",
-    confidence: 94,
-    affected: 1200,
-    time: "34 min ago",
-    unit: "Traffic Response 02",
-    description:
-      "Road access is blocked and may affect emergency vehicle movement.",
-    image: "/images/road-blocked.jpg",
-    insights: [
-      "Emergency access currently restricted",
-      "Alternate route required",
-      "Traffic congestion increasing",
-    ],
-    recommendation:
-      "Activate alternate emergency route and redirect traffic.",
-  },
-  {
-    id: "INC-004",
-    title: "Shelter Capacity Alert",
-    type: "Shelter",
-    severity: "LOW",
-    status: "Monitoring",
-    location: "Northfield School",
-    confidence: 82,
-    affected: 320,
-    time: "48 min ago",
-    unit: "Relief Team 01",
-    description:
-      "Shelter occupancy is approaching the recommended capacity threshold.",
-    image: "/images/shelter.jpg",
-    insights: [
-      "Shelter occupancy increasing",
-      "Additional supplies may be required",
-      "Nearby shelter capacity available",
-    ],
-    recommendation:
-      "Prepare secondary shelter for additional evacuees.",
-  },
-];
 
 const severityStyles = {
   HIGH: "border-red-400/20 bg-red-500/10 text-red-400",
@@ -157,6 +68,10 @@ const [error, setError] = useState("");
   const [statusFilter, setStatusFilter] =
     useState("ALL");
 
+  const [manualSeverity, setManualSeverity] = useState("LOW");
+  const [affectedPeople, setAffectedPeople] = useState("");
+  const [incidentLat, setIncidentLat] = useState("");
+  const [incidentLon, setIncidentLon] = useState("");
   // CREATE INCIDENT STATES
   const [incidentType, setIncidentType] =
     useState("Flood");
@@ -173,11 +88,14 @@ const [error, setError] = useState("");
   const [imageFile, setImageFile] =
     useState(null);
 
-  const [analyzing, setAnalyzing] =
+  const [analyzing] =
     useState(false);
 
   const [aiResult, setAiResult] =
     useState(null);
+
+  useEscapeKey(showCreate, () => setShowCreate(false));
+  useEscapeKey(Boolean(selectedIncident), () => setSelectedIncident(null));
 
 
   useEffect(() => {
@@ -198,8 +116,8 @@ const [error, setError] = useState("");
         location: incident.location,
         latitude: incident.latitude,
         longitude: incident.longitude,
-        confidence: Number(incident.confidence || 0),
-        affected: incident.affected_people || 0,
+        confidence: incident.confidence == null ? null : Number(incident.confidence),
+        affected: incident.affected_people ?? null,
         time: new Date(incident.created_at).toLocaleString(),
         unit: incident.assigned_unit || "Unassigned",
         description: incident.description || "",
@@ -285,69 +203,16 @@ const [error, setError] = useState("");
     setAiResult(null);
   };
 
-  // MOCK AI ANALYSIS
+  // Single evidence images cannot produce a bi-temporal damage assessment.
   const analyzeImage = () => {
-    if (!imageFile) return;
-
-    setAnalyzing(true);
-
-    setTimeout(() => {
-      let result;
-
-      if (incidentType === "Flood") {
-        result = {
-          type: "Flood",
-          severity: "HIGH",
-          confidence: 92,
-          damage: "Severe",
-          affected: 4300,
-          recommendation:
-            "Deploy rescue personnel and establish an evacuation corridor.",
-        };
-      } else if (incidentType === "Structural") {
-        result = {
-          type: "Structural Damage",
-          severity: "MEDIUM",
-          confidence: 88,
-          damage: "Moderate",
-          affected: 680,
-          recommendation:
-            "Deploy structural assessment team and restrict access to damaged buildings.",
-        };
-      } else if (incidentType === "Infrastructure") {
-        result = {
-          type: "Infrastructure",
-          severity: "MEDIUM",
-          confidence: 94,
-          damage: "Significant",
-          affected: 1200,
-          recommendation:
-            "Block affected road and activate an alternate emergency route.",
-        };
-      } else {
-        result = {
-          type: incidentType,
-          severity: "LOW",
-          confidence: 84,
-          damage: "Moderate",
-          affected: 320,
-          recommendation:
-            "Monitor the situation and prepare additional emergency resources.",
-        };
-      }
-
-      setAiResult(result);
-      setAnalyzing(false);
-    }, 1500);
+    setError("For model inference, open Damage Analysis and provide aligned pre/post images with their real bounds. This incident is a manual observation.");
   };
 
   // CREATE INCIDENT
  const createIncident = async () => {
     if (
       !incidentLocation ||
-      !incidentDescription ||
-      !imageFile ||
-      !aiResult
+      !incidentDescription
     ) {
       return;
     }
@@ -356,28 +221,25 @@ const [error, setError] = useState("");
     setError("");
 
     try {
-      const uploadResult = await uploadIncidentImage(imageFile);
-
-      const imageUrl = `http://localhost:5000${uploadResult.image_url}`;
+      const uploadResult = imageFile ? await uploadIncidentImage(imageFile) : null;
+      const imageUrl = uploadResult?.image_url || null;
 
       const data = await createIncidentApi({
-        title: `${aiResult.type} — ${incidentLocation}`,
-        type: aiResult.type,
-        severity: aiResult.severity,
+        title: `${incidentType} — ${incidentLocation}`,
+        type: incidentType,
+        severity: manualSeverity,
         status: "Active",
         location: incidentLocation,
         description: incidentDescription,
-        confidence: aiResult.confidence,
-        affected_people: aiResult.affected,
+        confidence: null,
+        affected_people: affectedPeople === "" ? null : Number(affectedPeople),
+        latitude: incidentLat === "" ? null : Number(incidentLat),
+        longitude: incidentLon === "" ? null : Number(incidentLon),
         assigned_unit: "Unassigned",
         image_url: imageUrl,
-        ai_damage_level: aiResult.damage,
-        ai_recommendation: aiResult.recommendation,
-        insights: [
-          `${aiResult.type} detected from uploaded evidence`,
-          `Estimated damage level: ${aiResult.damage}`,
-          `AI confidence: ${aiResult.confidence}%`,
-        ],
+        ai_damage_level: null,
+        ai_recommendation: null,
+        insights: ["Manual observation; not assessed by the model."],
       });
 
       const newIncident = {
@@ -390,17 +252,13 @@ const [error, setError] = useState("");
         location: data.incident.location,
         latitude: data.incident.latitude,
         longitude: data.incident.longitude,
-        confidence: Number(data.incident.confidence || 0),
-        affected: data.incident.affected_people || 0,
+        confidence: data.incident.confidence == null ? null : Number(data.incident.confidence),
+        affected: data.incident.affected_people ?? null,
         time: new Date(data.incident.created_at).toLocaleString(),
         unit: data.incident.assigned_unit || "Unassigned",
         description: data.incident.description || "",
         image: data.incident.image_url || null,
-        insights: [
-          `${aiResult.type} detected from uploaded evidence`,
-          `Estimated damage level: ${aiResult.damage}`,
-          `AI confidence: ${aiResult.confidence}%`,
-        ],
+        insights: ["Manual observation; not assessed by the model."],
         recommendation:
           data.incident.ai_recommendation || "No recommendation available.",
       };
@@ -413,6 +271,7 @@ const [error, setError] = useState("");
       setIncidentType("Flood");
       setImagePreview(null);
       setImageFile(null);
+      setIncidentLat(""); setIncidentLon(""); setAffectedPeople("");
       setAiResult(null);
     } catch (error) {
       console.error("Failed to create incident:", error);
@@ -624,7 +483,7 @@ const [error, setError] = useState("");
             </div>
 
             <p className="mt-2 text-2xl font-semibold">
-              {affectedCount.toLocaleString()}
+              {incidents.some(i => i.affected != null) ? affectedCount.toLocaleString() : "Unknown"}
             </p>
 
             <p className="mt-1 text-[9px] text-cyan-400">
@@ -646,7 +505,7 @@ const [error, setError] = useState("");
             </div>
 
             <p className="mt-2 text-2xl font-semibold text-cyan-400">
-              89%
+              {incidents.some(i => i.confidence != null) ? `${Math.round(incidents.filter(i => i.confidence != null).reduce((sum, i) => sum + i.confidence, 0) / incidents.filter(i => i.confidence != null).length)}%` : "Unknown"}
             </p>
 
             <p className="mt-1 text-[9px] text-slate-500">
@@ -909,7 +768,13 @@ const [error, setError] = useState("");
 
         <div className="fixed inset-0 z-[4000] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
 
-          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] shadow-[0_0_60px_#22d3ee20]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Report Incident"
+            tabIndex={-1}
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] shadow-[0_0_60px_#22d3ee20]"
+          >
 
             {/* HEADER */}
             <div className="flex items-center justify-between border-b border-white/10 p-5">
@@ -997,6 +862,13 @@ const [error, setError] = useState("");
               </div>
 
 
+              <div className="grid grid-cols-2 gap-3">
+                <label>Reported severity<select value={manualSeverity} onChange={e => setManualSeverity(e.target.value)} className="w-full p-2"><option>LOW</option><option>MEDIUM</option><option>HIGH</option></select></label>
+                <label>People affected (leave unknown blank)<input type="number" min="0" value={affectedPeople} onChange={e => setAffectedPeople(e.target.value)} className="w-full p-2" /></label>
+                <label>Latitude<input type="number" min="-90" max="90" step="any" value={incidentLat} onChange={e => setIncidentLat(e.target.value)} className="w-full p-2" /></label>
+                <label>Longitude<input type="number" min="-180" max="180" step="any" value={incidentLon} onChange={e => setIncidentLon(e.target.value)} className="w-full p-2" /></label>
+              </div>
+              <p className="text-sm">Manual observation. No AI confidence or population estimate is inferred from this upload. Coordinates are required for map display and routing.</p>
               {/* DESCRIPTION */}
               <div>
 
@@ -1096,7 +968,7 @@ const [error, setError] = useState("");
 
                   {analyzing
                     ? "Analyzing Image..."
-                    : "Analyze Image"}
+                    : "How to assess damage"}
 
                 </button>
 
@@ -1211,8 +1083,6 @@ const [error, setError] = useState("");
               onClick={createIncident}
               disabled={
                 loading ||
-                !imageFile ||
-                !aiResult ||
                 !incidentLocation ||
                 !incidentDescription
               }
@@ -1238,7 +1108,13 @@ const [error, setError] = useState("");
 
         <div className="fixed inset-0 z-[3000] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
 
-          <div className="flex h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] shadow-[0_0_60px_#22d3ee15]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedIncident.title}
+            tabIndex={-1}
+            className="flex h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] shadow-[0_0_60px_#22d3ee15]"
+          >
 
             {/* HEADER */}
             <div className="flex items-start justify-between border-b border-white/10 p-5">
@@ -1332,7 +1208,7 @@ const [error, setError] = useState("");
                   </p>
 
                   <p className="mt-1 text-lg font-semibold text-cyan-400">
-                    {selectedIncident.confidence}%
+                    {selectedIncident.confidence == null ? "Unknown" : `${selectedIncident.confidence}%`}
                   </p>
                 </div>
 
@@ -1343,7 +1219,7 @@ const [error, setError] = useState("");
                   </p>
 
                   <p className="mt-1 text-lg font-semibold">
-                    {selectedIncident.affected.toLocaleString()}
+                    {selectedIncident.affected == null ? "Unknown" : selectedIncident.affected.toLocaleString()}
                   </p>
                 </div>
 

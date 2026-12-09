@@ -1,8 +1,10 @@
 const pool = require("../config/database");
+const { ensureMlTables } = require("../config/initMlTables");
 
 // GET all resources
 const getResources = async (req, res) => {
   try {
+    await ensureMlTables();
     const result = await pool.query(`
       SELECT
         r.*,
@@ -35,6 +37,7 @@ const getResources = async (req, res) => {
 // GET resource by ID
 const getResourceById = async (req, res) => {
   try {
+    await ensureMlTables();
     const result = await pool.query(
       `SELECT * FROM resources WHERE id = $1`,
       [req.params.id]
@@ -54,6 +57,7 @@ const getResourceById = async (req, res) => {
 // CREATE resource
 const createResource = async (req, res) => {
   try {
+    await ensureMlTables();
     const {
       name,
       category,
@@ -61,8 +65,12 @@ const createResource = async (req, res) => {
       location,
       status = "Available",
       quantity,
-      description,
+      description, latitude, longitude,
     } = req.body;
+    for (const [key, limit] of [["latitude", 90], ["longitude", 180]]) {
+      const value = req.body[key];
+      if (value != null && value !== "" && (!Number.isFinite(Number(value)) || Math.abs(Number(value)) > limit)) return res.status(400).json({ message: `Invalid ${key}` });
+    }
 
     if (!name || !category || !type || !location || quantity === undefined) {
       return res.status(400).json({
@@ -124,9 +132,9 @@ const createResource = async (req, res) => {
         status,
         quantity,
         description,
-        created_by
+        created_by, latitude, longitude
       )
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
       RETURNING *
       `,
       [
@@ -138,7 +146,9 @@ const createResource = async (req, res) => {
         status,
         Number(quantity),
         description || null,
-        req.user.id,
+        req.user.userId || req.user.id,
+        latitude === "" || latitude == null ? null : Number(latitude),
+        longitude === "" || longitude == null ? null : Number(longitude),
       ]
     );
 
@@ -152,6 +162,7 @@ const createResource = async (req, res) => {
 // UPDATE resource
 const updateResource = async (req, res) => {
   try {
+    await ensureMlTables();
     const {
       name,
       category,
@@ -159,8 +170,12 @@ const updateResource = async (req, res) => {
       location,
       status,
       quantity,
-      description,
+      description, latitude, longitude,
     } = req.body;
+    for (const [key, limit] of [["latitude", 90], ["longitude", 180]]) {
+      const value = req.body[key];
+      if (value != null && value !== "" && (!Number.isFinite(Number(value)) || Math.abs(Number(value)) > limit)) return res.status(400).json({ message: `Invalid ${key}` });
+    }
 
     const result = await pool.query(
       `
@@ -173,6 +188,8 @@ const updateResource = async (req, res) => {
         status = COALESCE($5, status),
         quantity = COALESCE($6, quantity),
         description = COALESCE($7, description),
+        latitude = COALESCE($9, latitude),
+        longitude = COALESCE($10, longitude),
         updated_at = CURRENT_TIMESTAMP
       WHERE id = $8
       RETURNING *
@@ -186,6 +203,8 @@ const updateResource = async (req, res) => {
         quantity !== undefined ? Number(quantity) : null,
         description,
         req.params.id,
+        latitude === "" || latitude == null ? null : Number(latitude),
+        longitude === "" || longitude == null ? null : Number(longitude),
       ]
     );
 
@@ -203,6 +222,7 @@ const updateResource = async (req, res) => {
 // DELETE resource
 const deleteResource = async (req, res) => {
   try {
+    await ensureMlTables();
     const result = await pool.query(
       `DELETE FROM resources WHERE id = $1 RETURNING id`,
       [req.params.id]

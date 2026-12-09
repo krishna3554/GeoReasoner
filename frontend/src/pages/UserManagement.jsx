@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getUsers, updateUser, createUser } from "../api/users";
 import { Search, UserPlus, Pencil, UserCheck, UserX } from "lucide-react";
+import useEscapeKey from "../hooks/useEscapeKey";
 
 
 
@@ -21,6 +22,9 @@ export default function UserManagement() {
     const [userList, setUserList] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
+
+    useEscapeKey(Boolean(editingUser), () => setEditingUser(null));
+    useEscapeKey(showAddUser, () => setShowAddUser(false));
 
     useEffect(() => {
         const fetchUsers = async () => {
@@ -51,6 +55,7 @@ export default function UserManagement() {
 
     const handleSaveUser = async () => {
     try {
+        setError("");
         const data = await updateUser(editingUser.id, {
         name: editingUser.name,
         email: editingUser.email,
@@ -66,14 +71,14 @@ export default function UserManagement() {
         setEditingUser(null);
     } catch (error) {
         console.error("Failed to update user:", error);
-        alert(error.message);
+        setError(error.message || "Failed to update user");
     }
     };
 
   return (
     <main className="legacy-page min-h-screen bg-[#020b14] p-7 text-white">
       {/* Header */}
-      <div className="mb-7 flex items-center justify-between">
+      <div className="mb-7 flex items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold">User Management</h1>
           <p className="mt-1 text-sm text-slate-500">
@@ -90,6 +95,13 @@ export default function UserManagement() {
         </button>
       </div>
 
+      {error && (
+        <div role="alert" className="mb-4 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-xs text-red-400">
+          {error}
+        </div>
+      )}
+      {loading && <p role="status" className="mb-4 text-xs text-slate-400">Loading users…</p>}
+
       {/* Search */}
       <div className="mb-5 flex items-center rounded-xl border border-cyan-400/10 bg-white/[0.035] px-4 py-3 backdrop-blur-xl">
         <Search size={18} className="text-slate-500" />
@@ -104,7 +116,7 @@ export default function UserManagement() {
       </div>
 
       {/* Users Table */}
-      <div className="overflow-hidden rounded-2xl border border-cyan-400/10 bg-white/[0.035] backdrop-blur-xl">
+      <div className="overflow-x-auto rounded-2xl border border-cyan-400/10 bg-white/[0.035] backdrop-blur-xl">
         <table className="w-full text-left">
           <thead className="border-b border-white/[0.06]">
             <tr className="text-xs uppercase tracking-wider text-slate-500">
@@ -190,7 +202,7 @@ export default function UserManagement() {
                         );
                     } catch (error) {
                         console.error("Failed to deactivate user:", error);
-                        alert(error.message);
+                        setError(error.message || "Failed to deactivate user");
                     }
                     }}
                     className="rounded-lg p-2 text-slate-400 transition hover:bg-white/[0.06] hover:text-red-400"
@@ -202,6 +214,7 @@ export default function UserManagement() {
                     title="Activate user"
                     onClick={async () => {
                     try {
+                        setError("");
                         const data = await updateUser(user.id, {
                         is_active: true,
                         });
@@ -213,7 +226,7 @@ export default function UserManagement() {
                         );
                     } catch (error) {
                         console.error("Failed to activate user:", error);
-                        alert(error.message);
+                        setError(error.message || "Failed to activate user");
                     }
                     }}
                     className="rounded-lg p-2 text-slate-400 transition hover:bg-white/[0.06] hover:text-emerald-400"
@@ -229,7 +242,13 @@ export default function UserManagement() {
       </div>
       {editingUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-            <div className="w-full max-w-md rounded-2xl border border-cyan-400/15 bg-[#071522] p-6 shadow-2xl">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Edit User"
+              tabIndex={-1}
+              className="w-full max-w-md rounded-2xl border border-cyan-400/15 bg-[#071522] p-6 shadow-2xl"
+            >
             <div className="mb-6 flex items-center justify-between">
                 <div>
                 <h2 className="text-lg font-semibold">Edit User</h2>
@@ -326,7 +345,13 @@ export default function UserManagement() {
 
         {showAddUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-            <div className="w-full max-w-md rounded-2xl border border-cyan-400/15 bg-[#071522] p-6 shadow-2xl">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Add User"
+              tabIndex={-1}
+              className="w-full max-w-md rounded-2xl border border-cyan-400/15 bg-[#071522] p-6 shadow-2xl"
+            >
             <div className="mb-6 flex items-center justify-between">
                 <div>
                 <h2 className="text-lg font-semibold">Add User</h2>
@@ -395,7 +420,6 @@ export default function UserManagement() {
                 </label>
 
                 <select
-                    defaultValue="VIEWER"
                     className="w-full rounded-xl border border-cyan-400/10 bg-[#071522] px-4 py-3 text-sm text-white outline-none"
                     value={newUser.role}
                     onChange={(e) =>
@@ -443,7 +467,7 @@ export default function UserManagement() {
                     setShowAddUser(false);
                 } catch (error) {
                     console.error("Failed to create user:", error);
-                    alert(error.message);
+                    setError(error.message || "Failed to create user");
                 } finally {
                     setCreatingUser(false);
                 }

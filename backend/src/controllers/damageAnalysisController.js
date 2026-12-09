@@ -97,7 +97,7 @@ function formatAnalysisRow(row) {
     confidence_score: confFloat,
     certainty: row.certainty,
     buildings: Number(row.buildings_count || summary?.total_features || 0),
-    affected: Number(row.affected_people || 0),
+    affected: summary?.affected_people_source === "reported" && row.affected_people !== null ? Number(row.affected_people) : null,
     image: row.post_image_url || row.pre_image_url || null,
     pre_image_url: row.pre_image_url,
     post_image_url: row.post_image_url,
@@ -158,14 +158,20 @@ const getDamageAnalysisById = async (req, res) => {
   }
 };
 
+const cleanupUploadedFiles = (files = []) => {
+  for (const f of files) {
+    if (f?.path) fs.unlink(f.path, () => {});
+  }
+};
+
 const analyzeDamage = async (req, res) => {
+  const preFile = req.files?.pre_image?.[0];
+  const postFile = req.files?.post_image?.[0];
   try {
     await ensureMlTables();
 
-    const preFile = req.files?.pre_image?.[0];
-    const postFile = req.files?.post_image?.[0];
-
     if (!preFile || !postFile) {
+      cleanupUploadedFiles([preFile, postFile]);
       return res.status(400).json({
         message: "Both pre_image and post_image files are required",
       });
@@ -173,14 +179,14 @@ const analyzeDamage = async (req, res) => {
 
     const {
       title = "AOI Bi-Temporal Damage Assessment",
-      location = "Mumbai AOI",
+      location = "Uploaded image area",
       hazard_type = "unknown",
       bbox,
       min_lat,
       min_lon,
       max_lat,
       max_lon,
-      affected_people = 0,
+      affected_people = null,
       incident_id = null,
       padding_px = 12,
       cell_size_m = 50,
@@ -205,7 +211,17 @@ const analyzeDamage = async (req, res) => {
     formData.append("padding_px", String(padding_px));
     formData.append("cell_size_m", String(cell_size_m));
 
-    const mlResult = await callMlMultipart("/damage-analysis", formData);
+    const suppliedBounds = [min_lat, min_lon, max_lat, max_lon].filter(v => v !== undefined && v !== null && v !== "");
+    if (!bbox && suppliedBounds.length > 0 && suppliedBounds.length !== 4) {
+      cleanupUploadedFiles([preFile, postFile]);
+      return res.status(400).json({ message: "Provide all four image bounds or leave all four blank for image-only assessment." });
+    }
+    if (affected_people != null && (!Number.isInteger(Number(affected_people)) || Number(affected_people) < 0)) {
+      cleanupUploadedFiles([preFile, postFile]);
+      return res.status(400).json({ message: "Reported affected people must be a non-negative integer" });
+    }
+    const georeferenced = Boolean(bbox) || suppliedBounds.length === 4;
+    const mlResult = await callMlMultipart(georeferenced ? "/damage-analysis" : "/classify-pair", formData);
 
     const codeResult = await pool.query(`
       SELECT COALESCE(
@@ -228,10 +244,7 @@ const analyzeDamage = async (req, res) => {
     };
 
     const buildingsCount = Number(mlResult.summary?.total_features || mlResult.features?.length || 0);
-    const estimatedAffected =
-      Number(affected_people) > 0
-        ? Number(affected_people)
-        : buildingsCount * 25;
+    const estimatedAffected = affected_people === null || affected_people === "" ? null : Number(affected_people);
 
     const geojsonPayload = {
       type: "FeatureCollection",
@@ -271,7 +284,7 @@ const analyzeDamage = async (req, res) => {
         preImageUrl,
         postImageUrl,
         JSON.stringify(geojsonPayload),
-        JSON.stringify(mlResult.summary || {}),
+        JSON.stringify({ ...mlResult.summary, affected_people_source: estimatedAffected === null ? "unknown" : "reported" }),
         JSON.stringify(mlResult.rescue_plan || null),
         mlResult.summary?.dominant_damage_class || "no-damage",
         mlResult.confidence || 0,
@@ -291,7 +304,7 @@ const analyzeDamage = async (req, res) => {
             confidence = $2,
             ai_recommendation = COALESCE($3, ai_recommendation),
             updated_at = CURRENT_TIMESTAMP
-        WHERE id::text = $4
+        WHERE id::text = $4 OR incident_code = $4
         `,
         [
           mlResult.summary?.dominant_damage_class || "unknown",
@@ -309,6 +322,7 @@ const analyzeDamage = async (req, res) => {
       ...mlResult,
     });
   } catch (error) {
+    cleanupUploadedFiles([preFile, postFile]);
     console.error("Analyze damage error:", error);
     res.status(error.status || 500).json({
       message: error.message || "Failed to run damage analysis",

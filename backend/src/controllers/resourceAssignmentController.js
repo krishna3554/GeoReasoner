@@ -2,21 +2,6 @@ const pool = require("../config/database");
 const { ensureMlTables } = require("../config/initMlTables");
 const { callMlJson } = require("../config/mlClient");
 
-const KNOWN_LOCATION_COORDS = {
-  riverside: [19.078, 72.87],
-  kurla: [19.0726, 72.8845],
-  eastwood: [19.065, 72.885],
-  sion: [19.0434, 72.8634],
-  dharavi: [19.043, 72.854],
-  "bridge a": [19.09, 72.855],
-  northfield: [19.12, 72.89],
-  central: [19.075, 72.84],
-  bandra: [19.0596, 72.8295],
-  andheri: [19.1136, 72.8697],
-  dadar: [19.0178, 72.8478],
-  colaba: [18.9067, 72.8147],
-  thane: [19.2183, 72.9781],
-};
 
 function confidenceToCertainty(confidence) {
   if (confidence === null || confidence === undefined) return "unknown";
@@ -27,23 +12,13 @@ function confidenceToCertainty(confidence) {
   return "unknown";
 }
 
-function resolveCoords(lat, lon, locationText, idx = 0) {
-  if (lat !== null && lat !== undefined && lon !== null && lon !== undefined) {
-    return [Number(lat), Number(lon)];
+function resolveCoords(lat, lon, locationText) {
+  if (lat === null || lat === undefined || lat === "" || lon === null || lon === undefined || lon === "" || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon)) || Math.abs(Number(lat)) > 90 || Math.abs(Number(lon)) > 180) {
+    const error = new Error(`Missing or invalid coordinates for ${locationText || "record"}. Add verified coordinates before allocating resources.`);
+    error.status = 400;
+    throw error;
   }
-  const lower = String(locationText || "").toLowerCase();
-  for (const [key, coords] of Object.entries(KNOWN_LOCATION_COORDS)) {
-    if (lower.includes(key)) {
-      return coords;
-    }
-  }
-  // Deterministic Mumbai metro offsets for rows lacking explicit lat/lon
-  const angle = (idx * 137.5 * Math.PI) / 180;
-  const radius = 0.015 + (idx % 4) * 0.008;
-  return [
-    Number((19.076 + Math.sin(angle) * radius).toFixed(5)),
-    Number((72.877 + Math.cos(angle) * radius).toFixed(5)),
-  ];
+  return [Number(lat), Number(lon)];
 }
 
 // Get all assignments
@@ -211,7 +186,7 @@ const createAssignment = async (req, res) => {
         resource_id,
         incident_id,
         requested,
-        req.user.id,
+        req.user?.userId || req.user?.id || null,
       ]
     );
 
@@ -273,14 +248,26 @@ const updateAssignment = async (req, res) => {
 
     await client.query("BEGIN");
 
+    const existingAssignment = await client.query(
+      `SELECT id, resource_id, status FROM resource_assignments WHERE id = $1 FOR UPDATE`,
+      [req.params.id]
+    );
+
+    if (existingAssignment.rows.length === 0) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({
+        message: "Assignment not found",
+      });
+    }
+
     const result = await client.query(
       `
       UPDATE resource_assignments
       SET
-        status = $1,
+        status = $1::varchar,
         completed_at =
           CASE
-            WHEN $1 IN ('Completed', 'Cancelled')
+            WHEN $1::text IN ('Completed', 'Cancelled')
             THEN CURRENT_TIMESTAMP
             ELSE completed_at
           END
@@ -290,12 +277,22 @@ const updateAssignment = async (req, res) => {
       [status, req.params.id]
     );
 
-    if (result.rows.length === 0) {
-      await client.query("ROLLBACK");
-
-      return res.status(404).json({
-        message: "Assignment not found",
-      });
+    if (status === "Completed" || status === "Cancelled") {
+      const resourceId = result.rows[0].resource_id;
+      const activeRes = await client.query(
+        `
+        SELECT COALESCE(SUM(quantity), 0) AS active_qty
+        FROM resource_assignments
+        WHERE resource_id = $1 AND status IN ('Assigned', 'Dispatched')
+        `,
+        [resourceId]
+      );
+      if (Number(activeRes.rows[0]?.active_qty || 0) === 0) {
+        await client.query(
+          `UPDATE resources SET status = 'Available', updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND status = 'Deployed'`,
+          [resourceId]
+        );
+      }
     }
 
     await client.query("COMMIT");
@@ -321,126 +318,157 @@ const autoAllocate = async (req, res) => {
   try {
     await ensureMlTables();
 
-    const { apply = false, units: bodyUnits, incidents: bodyIncidents, damage_geojson } =
+    const { apply = false, run_id: requestedRunId = null, units: bodyUnits, incidents: bodyIncidents, damage_geojson } =
       req.body || {};
 
-    let payloadUnits = bodyUnits;
-    if (!Array.isArray(payloadUnits) || payloadUnits.length === 0) {
-      const resRows = await pool.query(`
-        SELECT
-          r.*,
-          COALESCE(
-            SUM(
-              CASE WHEN ra.status IN ('Assigned', 'Dispatched') THEN ra.quantity ELSE 0 END
-            ),
-            0
-          ) AS allocated
-        FROM resources r
-        LEFT JOIN resource_assignments ra ON r.id = ra.resource_id
-        WHERE r.status IN ('Available', 'Active', 'Limited', 'En Route')
-        GROUP BY r.id
-        ORDER BY r.created_at DESC
-      `);
-
-      payloadUnits = resRows.rows
-        .map((r, idx) => {
-          const available = Math.max(0, Number(r.quantity || 0) - Number(r.allocated || 0));
-          if (available <= 0) return null;
-          const [lat, lon] = resolveCoords(r.latitude, r.longitude, r.location, idx);
-          return {
-            id: r.id,
-            name: `${r.resource_code} · ${r.name}`,
-            latitude: lat,
-            longitude: lon,
-            capacity: Math.max(1, available),
-            status: r.status,
-            category: r.category,
-          };
-        })
-        .filter(Boolean);
-    }
-
-    let payloadIncidents = bodyIncidents;
-    if (!Array.isArray(payloadIncidents) || payloadIncidents.length === 0) {
-      const incRows = await pool.query(`
-        SELECT * FROM incidents
-        WHERE status NOT IN ('Resolved', 'Closed')
-        ORDER BY created_at DESC
-      `);
-
-      payloadIncidents = incRows.rows.map((inc, idx) => {
-        const [lat, lon] = resolveCoords(inc.latitude, inc.longitude, inc.location, idx + 10);
-        const damageLevel = String(inc.ai_damage_level || "").toLowerCase();
-        const damageClass = ["no-damage", "minor-damage", "major-damage", "destroyed"].includes(
-          damageLevel
-        )
-          ? damageLevel
-          : undefined;
-        return {
-          id: inc.id,
-          title: `${inc.incident_code} · ${inc.title}`,
-          latitude: lat,
-          longitude: lon,
-          damage_class: damageClass,
-          severity: inc.severity || "MEDIUM",
-          confidence: inc.confidence !== null && inc.confidence !== undefined ? Number(inc.confidence) : 75,
-          demand: 1,
-        };
-      });
-    }
-
-    let effectiveDamageGeojson = damage_geojson || null;
-    if (!effectiveDamageGeojson) {
-      const latestAnalysis = await pool.query(
-        `SELECT geojson FROM damage_analyses ORDER BY created_at DESC LIMIT 1`
+    let mlResult = null;
+    if (apply && requestedRunId) {
+      const savedRun = await client.query(
+        `SELECT * FROM allocation_runs WHERE id = $1 AND applied = FALSE`,
+        [Number(requestedRunId)]
       );
-      if (latestAnalysis.rows.length > 0) {
-        const raw = latestAnalysis.rows[0].geojson;
-        effectiveDamageGeojson = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (savedRun.rows.length > 0) {
+        const row = savedRun.rows[0];
+        const parseVal = (v) => (typeof v === "string" ? JSON.parse(v) : v);
+        mlResult = {
+          solver_used: row.solver_used,
+          assignments: parseVal(row.assignments) || [],
+          unassigned_incidents: parseVal(row.unassigned_incidents) || [],
+          total_distance_km: Number(row.total_distance_km || 0),
+          certainty: row.certainty || "unknown",
+          confidence: Number(row.confidence || 0),
+        };
+      } else {
+        return res.status(409).json({
+          message: "Reviewed allocation proposal was already applied or no longer exists. Recompute preview first.",
+        });
       }
     }
 
-    const mlResult = await callMlJson("/allocate", {
-      units: payloadUnits,
-      incidents: payloadIncidents,
-      damage_geojson: effectiveDamageGeojson || undefined,
-    });
+    if (!mlResult) {
+      let payloadUnits = bodyUnits;
+      if (!Array.isArray(payloadUnits) || payloadUnits.length === 0) {
+        const resRows = await pool.query(`
+          SELECT
+            r.*,
+            COALESCE(
+              SUM(
+                CASE WHEN ra.status IN ('Assigned', 'Dispatched') THEN ra.quantity ELSE 0 END
+              ),
+              0
+            ) AS allocated
+          FROM resources r
+          LEFT JOIN resource_assignments ra ON r.id = ra.resource_id
+          WHERE r.status IN ('Available', 'Active', 'Limited', 'En Route')
+          GROUP BY r.id
+          ORDER BY r.created_at DESC
+        `);
 
-    const runResult = await pool.query(
-      `
-      INSERT INTO allocation_runs (
-        solver_used,
-        assignments,
-        unassigned_incidents,
-        total_distance_km,
-        certainty,
-        confidence,
-        applied,
-        created_by
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-      RETURNING *
-      `,
-      [
-        mlResult.solver_used,
-        JSON.stringify(mlResult.assignments || []),
-        JSON.stringify(mlResult.unassigned_incidents || []),
-        mlResult.total_distance_km || 0,
-        mlResult.certainty || "unknown",
-        mlResult.confidence || 0,
-        Boolean(apply),
-        req.user?.userId ? String(req.user.userId) : null,
-      ]
-    );
+        payloadUnits = resRows.rows
+          .map((r, idx) => {
+            const available = Math.max(0, Number(r.quantity || 0) - Number(r.allocated || 0));
+            if (available <= 0) return null;
+            const [lat, lon] = resolveCoords(r.latitude, r.longitude, r.location, idx);
+            return {
+              id: r.id,
+              name: `${r.resource_code} · ${r.name}`,
+              latitude: lat,
+              longitude: lon,
+              capacity: Math.max(1, available),
+              status: r.status,
+              category: r.category,
+            };
+          })
+          .filter(Boolean);
+      }
+
+      let payloadIncidents = bodyIncidents;
+      if (!Array.isArray(payloadIncidents) || payloadIncidents.length === 0) {
+        const incRows = await pool.query(`
+          SELECT * FROM incidents
+          WHERE status NOT IN ('Resolved', 'Closed')
+          ORDER BY created_at DESC
+        `);
+
+        payloadIncidents = incRows.rows.map((inc, idx) => {
+          const [lat, lon] = resolveCoords(inc.latitude, inc.longitude, inc.location, idx + 10);
+          const damageLevel = String(inc.ai_damage_level || "").toLowerCase();
+          const damageClass = ["no-damage", "minor-damage", "major-damage", "destroyed"].includes(
+            damageLevel
+          )
+            ? damageLevel
+            : undefined;
+          return {
+            id: inc.id,
+            title: `${inc.incident_code} · ${inc.title}`,
+            latitude: lat,
+            longitude: lon,
+            damage_class: damageClass,
+            severity: inc.severity || "MEDIUM",
+            confidence: inc.confidence !== null && inc.confidence !== undefined ? Number(inc.confidence) : 0,
+            demand: 1,
+          };
+        });
+      }
+
+      let effectiveDamageGeojson = damage_geojson || null;
+      if (!effectiveDamageGeojson) {
+        const latestAnalysis = await pool.query(
+          `SELECT geojson FROM damage_analyses ORDER BY created_at DESC LIMIT 1`
+        );
+        if (latestAnalysis.rows.length > 0) {
+          const raw = latestAnalysis.rows[0].geojson;
+          effectiveDamageGeojson = typeof raw === "string" ? JSON.parse(raw) : raw;
+        }
+      }
+
+      mlResult = await callMlJson("/allocate", {
+        units: payloadUnits,
+        incidents: payloadIncidents,
+        damage_geojson: effectiveDamageGeojson || undefined,
+      });
+    }
+
+    if (apply) await client.query("BEGIN");
+    const runResult = apply && requestedRunId
+      ? await client.query(
+          `UPDATE allocation_runs SET applied = TRUE WHERE id = $1 RETURNING *`,
+          [Number(requestedRunId)]
+        )
+      : await client.query(
+          `
+          INSERT INTO allocation_runs (
+            solver_used,
+            assignments,
+            unassigned_incidents,
+            total_distance_km,
+            certainty,
+            confidence,
+            applied,
+            created_by
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          RETURNING *
+          `,
+          [
+            mlResult.solver_used,
+            JSON.stringify(mlResult.assignments || []),
+            JSON.stringify(mlResult.unassigned_incidents || []),
+            mlResult.total_distance_km || 0,
+            mlResult.certainty || "unknown",
+            mlResult.confidence || 0,
+            Boolean(apply),
+            req.user?.userId ? String(req.user.userId) : null,
+          ]
+        );
 
     const createdAssignments = [];
     if (apply && Array.isArray(mlResult.assignments) && mlResult.assignments.length > 0) {
-      await client.query("BEGIN");
       const assignedBy = req.user?.userId || req.user?.id || null;
 
       for (const item of mlResult.assignments) {
         const resCheck = await client.query(
-          `SELECT id, quantity FROM resources WHERE id::text = $1 FOR UPDATE`,
+          `SELECT id, quantity, status FROM resources WHERE id::text = $1 FOR UPDATE`,
           [String(item.unit_id)]
         );
         const incCheck = await client.query(
@@ -448,7 +476,15 @@ const autoAllocate = async (req, res) => {
           [String(item.incident_id)]
         );
         if (resCheck.rows.length === 0 || incCheck.rows.length === 0) {
-          continue;
+          throw Object.assign(new Error("Resource or incident no longer exists. Recompute allocation."), { status: 409 });
+        }
+        if (!["Available", "Active", "Limited", "En Route"].includes(resCheck.rows[0].status)) {
+          throw Object.assign(new Error("Selected unit is no longer available. Recompute allocation."), { status: 409 });
+        }
+        const used = await client.query("SELECT COALESCE(SUM(quantity), 0) AS used FROM resource_assignments WHERE resource_id = $1 AND status IN ('Assigned', 'Dispatched')", [resCheck.rows[0].id]);
+        const demand = Math.max(1, Number(item.demand || 1));
+        if (!Number.isInteger(demand) || demand > Number(resCheck.rows[0].quantity) - Number(used.rows[0].used)) {
+          throw Object.assign(new Error("Insufficient remaining resource capacity. Recompute allocation."), { status: 409 });
         }
 
         const inserted = await client.query(
@@ -481,8 +517,8 @@ const autoAllocate = async (req, res) => {
           [resCheck.rows[0].id]
         );
       }
-      await client.query("COMMIT");
     }
+    if (apply) await client.query("COMMIT");
 
     res.json({
       run_id: runResult.rows[0].id,

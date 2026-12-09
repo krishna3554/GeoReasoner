@@ -1,3 +1,4 @@
+import { authFetch } from "./session";
 const API_BASE_URL = "http://localhost:5000/api/ml";
 
 const headers = () => ({
@@ -6,7 +7,7 @@ const headers = () => ({
 });
 
 export async function planRoute(payload) {
-  const response = await fetch(`${API_BASE_URL}/route`, {
+  const response = await authFetch(`${API_BASE_URL}/route`, {
     method: "POST", headers: headers(), body: JSON.stringify(payload),
   });
   const data = await response.json();
@@ -15,7 +16,7 @@ export async function planRoute(payload) {
 }
 
 export async function getRescuePlan(payload) {
-  const response = await fetch(`${API_BASE_URL}/rescue-plan`, {
+  const response = await authFetch(`${API_BASE_URL}/rescue-plan`, {
     method: "POST", headers: headers(), body: JSON.stringify(payload),
   });
   const data = await response.json();

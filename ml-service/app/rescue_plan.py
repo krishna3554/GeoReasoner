@@ -40,7 +40,7 @@ def get_rescue_plan(
 
     plan = table[norm_damage].get(norm_hazard) or table[norm_damage]["unknown"]
 
-    default_conf = 0.60 if norm_hazard == "unknown" else 0.90
+    default_conf = 0.0
     resolved_conf, resolved_cert = resolve_confidence_and_certainty(
         confidence=confidence,
         certainty=certainty,
@@ -60,4 +60,6 @@ def get_rescue_plan(
         "confidence": resolved_conf,
         "certainty": resolved_cert,
         "deterministic": True,
+        "advisory": True,
+        "provenance": "Project rule table; not an official US response protocol or deployment authorization.",
     }

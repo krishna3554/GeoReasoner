@@ -129,6 +129,35 @@ def health():
     }
 
 
+@app.post("/classify-pair")
+async def classify_pair(
+    pre_image: UploadFile = File(...),
+    post_image: UploadFile = File(...),
+    hazard_type: str = Form(default="unknown"),
+):
+    """Classify an image pair without inventing a geographic footprint or building count."""
+    try:
+        pre = Image.open(io.BytesIO(await pre_image.read())).convert("RGB")
+        post = Image.open(io.BytesIO(await post_image.read())).convert("RGB")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid pre/post image file") from exc
+    if pre.size != post.size:
+        raise HTTPException(status_code=400, detail="Pre/post images must have matching dimensions and be spatially aligned.")
+    prediction = get_model_runner().predict_pair(pre, post)
+    plan = get_rescue_plan(prediction["damage_class"], hazard_type, prediction["confidence"])
+    return {
+        "type": "FeatureCollection", "features": [], **prediction, "rescue_plan": plan,
+        "summary": {
+            "bounds": {}, "georeferenced": False, "geometry_source": "image_pair",
+            "total_features": 0, "image_pairs_assessed": 1,
+            "dominant_damage_class": prediction["damage_class"],
+            "counts_by_damage_class": {}, "counts_by_certainty": {},
+            "image_pair_prediction": prediction,
+            "warning": "Whole-image classification only, not building-level localization. No image bounds supplied; this assessment cannot be drawn on a map or used as road damage evidence."
+        }
+    }
+
+
 @app.post("/damage-analysis")
 async def damage_analysis(
     pre_image: UploadFile = File(...),
@@ -154,7 +183,7 @@ async def damage_analysis(
         raise HTTPException(status_code=400, detail=f"Invalid pre/post image file: {exc}") from exc
 
     if pre_pil.size != post_pil.size:
-        post_pil = post_pil.resize(pre_pil.size, Image.Resampling.BILINEAR)
+        raise HTTPException(status_code=400, detail="Pre/post images must have matching dimensions and be spatially aligned. Resample and register images before uploading.")
 
     runner = get_model_runner()
     aoi_items, geo_meta = fetch_aoi_features(
@@ -289,7 +318,7 @@ def route_endpoint(payload: RouteRequest):
         bbox=bbox_tuple,
         damage_geojson=payload.damage_geojson,
         algorithm=payload.algorithm,
-        fallback_on_osm_error=True,
+        fallback_on_osm_error=False,
     )
 
 

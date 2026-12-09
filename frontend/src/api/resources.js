@@ -1,3 +1,4 @@
+import { authFetch } from "./session";
 const API_URL = "http://localhost:5000/api/resources";
 
 const getAuthHeaders = () => ({
@@ -6,7 +7,7 @@ const getAuthHeaders = () => ({
 });
 
 export const getResources = async () => {
-  const response = await fetch(API_URL, {
+  const response = await authFetch(API_URL, {
     headers: getAuthHeaders(),
   });
 
@@ -18,7 +19,7 @@ export const getResources = async () => {
 };
 
 export const getResourceById = async (id) => {
-  const response = await fetch(`${API_URL}/${id}`, {
+  const response = await authFetch(`${API_URL}/${id}`, {
     headers: getAuthHeaders(),
   });
 
@@ -30,7 +31,7 @@ export const getResourceById = async (id) => {
 };
 
 export const createResource = async (resource) => {
-  const response = await fetch(API_URL, {
+  const response = await authFetch(API_URL, {
     method: "POST",
     headers: getAuthHeaders(),
     body: JSON.stringify(resource),
@@ -46,7 +47,7 @@ export const createResource = async (resource) => {
 };
 
 export const updateResource = async (id, resource) => {
-  const response = await fetch(`${API_URL}/${id}`, {
+  const response = await authFetch(`${API_URL}/${id}`, {
     method: "PATCH",
     headers: getAuthHeaders(),
     body: JSON.stringify(resource),
@@ -62,7 +63,7 @@ export const updateResource = async (id, resource) => {
 };
 
 export const deleteResource = async (id) => {
-  const response = await fetch(`${API_URL}/${id}`, {
+  const response = await authFetch(`${API_URL}/${id}`, {
     method: "DELETE",
     headers: getAuthHeaders(),
   });
@@ -77,7 +78,7 @@ export const deleteResource = async (id) => {
 };
 
 export const getResourceAssignments = async (resourceId) => {
-  const response = await fetch(
+  const response = await authFetch(
     `http://localhost:5000/api/resource-assignments/resource/${resourceId}`,
     {
       headers: getAuthHeaders(),
@@ -92,7 +93,7 @@ export const getResourceAssignments = async (resourceId) => {
 };
 
 export const createResourceAssignment = async (assignment) => {
-  const response = await fetch(
+  const response = await authFetch(
     "http://localhost:5000/api/resource-assignments",
     {
       method: "POST",
@@ -111,7 +112,7 @@ export const createResourceAssignment = async (assignment) => {
 };
 
 export const getAllAssignments = async () => {
-  const response = await fetch("http://localhost:5000/api/resource-assignments", {
+  const response = await authFetch("http://localhost:5000/api/resource-assignments", {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -122,7 +123,7 @@ export const getAllAssignments = async () => {
 };
 
 export const autoAllocateResources = async (payload = {}) => {
-  const response = await fetch(
+  const response = await authFetch(
     "http://localhost:5000/api/resource-assignments/auto-allocate",
     {
       method: "POST",
@@ -133,6 +134,22 @@ export const autoAllocateResources = async (payload = {}) => {
   const data = await response.json();
   if (!response.ok) {
     throw new Error(data.message || "Failed to compute optimal resource allocation");
+  }
+  return data;
+};
+
+export const updateResourceAssignment = async (id, payload) => {
+  const response = await authFetch(
+    `http://localhost:5000/api/resource-assignments/${id}`,
+    {
+      method: "PATCH",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to update assignment");
   }
   return data;
 };

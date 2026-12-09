@@ -24,3 +24,8 @@
 .protocol-status-consistent{border:1px solid #1E5C45!important;background:#E9F0EB!important;color:#1E5C45!important}
 .protocol-status-flagged{border:1px solid #C4591F!important;background:#F9ECE5!important;color:#9B2E1F!important}
 .protocol-status-insufficient_protocol_match{border:1px dotted #6F6B63!important;background:repeating-linear-gradient(135deg,rgba(111,107,99,0.08),rgba(111,107,99,0.08) 6px,transparent 6px,transparent 12px)!important;color:#5A564E!important}
+
+@media(max-width:800px){.app-sidebar.sidebar-expanded{width:230px}.sidebar-expanded nav span,.sidebar-expanded .mobile-brand strong,.sidebar-expanded .sidebar-section-title,.sidebar-expanded .system-status,.sidebar-expanded .sidebar-user>div:not(.profile),.sidebar-expanded .sidebar-user button{display:block}.sidebar-expanded nav a{justify-content:flex-start;padding:11px}.sidebar-expanded .sidebar-user{justify-content:flex-start;padding:14px 8px 0}.app-shell>main{min-width:0}}
+.legacy-page{min-width:0;max-width:100%;overflow-x:hidden}
+@media(max-width:900px){.legacy-page,.legacy-page main{height:auto!important;min-height:100vh;overflow:visible!important;padding:16px!important}.legacy-page .grid-cols-4,.legacy-page .grid-cols-3{grid-template-columns:repeat(2,minmax(0,1fr))!important}.legacy-page .grid-cols-12,.legacy-page .grid-cols-2{grid-template-columns:minmax(0,1fr)!important}.legacy-page .col-span-4,.legacy-page .col-span-5,.legacy-page .col-span-7,.legacy-page .col-span-8{grid-column:span 1 / span 1!important}.legacy-page .flex.items-center.justify-between,.legacy-page .flex.items-start.justify-between{flex-wrap:wrap;gap:12px}}
+@media(max-width:520px){.legacy-page .grid-cols-4,.legacy-page .grid-cols-3{grid-template-columns:minmax(0,1fr)!important}}

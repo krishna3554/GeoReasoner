@@ -119,6 +119,10 @@ const createIncident = async (req, res) => {
       insights = [],
     } = req.body;
 
+    for (const [key, limit] of [["latitude", 90], ["longitude", 180]]) {
+      const value = req.body[key];
+      if (value != null && value !== "" && (!Number.isFinite(Number(value)) || Math.abs(Number(value)) > limit)) return res.status(400).json({ message: `Invalid ${key}` });
+    }
     const allowedTypes = [
     "Flood",
     "Structural",
@@ -215,11 +219,11 @@ const createIncident = async (req, res) => {
         type,
         severity || "LOW",
         location,
-        latitude || null,
-        longitude || null,
+        latitude ?? null,
+        longitude ?? null,
         description || null,
         confidence || null,
-        affected_people || 0,
+        affected_people ?? null,
         assigned_unit || "Unassigned",
         image_url || null,
         ai_damage_level || null,

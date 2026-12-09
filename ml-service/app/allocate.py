@@ -91,16 +91,8 @@ def _compute_route_matrix(
             if digraph is not None and stats is not None:
                 res = solve_shortest_path_on_digraph(digraph, stats, p_i, p_j, algorithm="astar")
             else:
-                dist_km = round((haversine_m(p_i[0], p_i[1], p_j[0], p_j[1]) * 1.3) / 1000.0, 3)
-                res = {
-                    "reachable": True,
-                    "distance_km": dist_km,
-                    "eta_minutes": max(1, round((dist_km / 35.0) * 60.0)),
-                    "road_status": "Partial Blockage" if damage_zones else "Clear",
-                    "coordinates": [[p_i[0], p_i[1]], [p_j[0], p_j[1]]],
-                    "certainty": "unknown",
-                    "confidence": 0.28,
-                }
+                from fastapi import HTTPException
+                raise HTTPException(status_code=503, detail="Road network unavailable or operation area too large. Allocation requires verified endpoint coordinates in one local response area; no straight-line substitute is used.")
 
             if res["reachable"] and res["distance_km"] is not None:
                 dist_m = max(1.0, float(res["distance_km"]) * 1000.0)
@@ -127,9 +119,11 @@ def _solve_hungarian(
     cost_matrix = np.zeros((n_u, n_i), dtype=np.float64)
 
     for i in range(n_u):
+        unit_cap = int(units[i].get("capacity", 1))
         for j in range(n_i):
+            inc_demand = int(incidents[j].get("demand", 1))
             dist_m = dist_matrix_m[i, n_u + j]
-            if dist_m >= 1e8:
+            if dist_m >= 1e8 or inc_demand > unit_cap:
                 cost_matrix[i, j] = 1e9
             else:
                 prio = incident_priority_weight(incidents[j])
@@ -147,7 +141,7 @@ def _solve_hungarian(
         inc = incidents[i_idx]
         route = route_details.get((u_idx, i_idx), {})
         inc_conf, inc_cert = resolve_confidence_and_certainty(
-            inc.get("confidence"), inc.get("certainty"), default_confidence=0.75
+            inc.get("confidence"), inc.get("certainty"), default_confidence=0.0
         )
         route_cert = route.get("certainty", "unknown")
         route_conf = float(route.get("confidence", 0.5))
