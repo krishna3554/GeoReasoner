@@ -18,6 +18,7 @@ function formatCheckRow(row) {
     id: row.check_code,
     dbId: row.id,
     hazard_type: row.hazard_type,
+    jurisdiction: row.jurisdiction,
     damage_class: row.damage_class,
     proposed_action: row.proposed_action,
     retrieved_protocols: parseJson(row.retrieved_protocols) || [],
@@ -49,18 +50,20 @@ const checkProtocol = async (req, res) => {
       hazard_type = "flood",
       damage_class = "major-damage",
       proposed_action,
-      top_k = 4,
+      top_k = 4, jurisdiction,
     } = req.body || {};
 
     if (!proposed_action || !String(proposed_action).trim()) {
       return res.status(400).json({ message: "proposed_action is required" });
     }
 
+    const region = String(jurisdiction || "").trim().toUpperCase().replace(/^INDIA$/, "IN");
+    if (!["IN", "US"].includes(region)) return res.status(400).json({ message: "jurisdiction IN or US is required" });
     const mlResult = await callMlJson("/protocol-check", {
       hazard_type: String(hazard_type).trim(),
       damage_class: String(damage_class).trim(),
       proposed_action: String(proposed_action).trim(),
-      top_k: Number(top_k) || 4,
+      top_k: Number(top_k) || 4, jurisdiction: region,
     });
 
     const codeRes = await pool.query(`
@@ -83,9 +86,9 @@ const checkProtocol = async (req, res) => {
         retrieved_protocols,
         compliance_status,
         compliance_notes,
-        created_by
+        created_by, jurisdiction
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       RETURNING *
       `,
       [
@@ -96,7 +99,7 @@ const checkProtocol = async (req, res) => {
         JSON.stringify(mlResult.retrieved_protocols || []),
         mlResult.compliance?.status || "insufficient_protocol_match",
         mlResult.compliance?.notes || "",
-        req.user?.userId ? String(req.user.userId) : null,
+        req.user?.userId ? String(req.user.userId) : null, region,
       ]
     );
 

@@ -48,6 +48,19 @@ def incident_priority_weight(incident: Dict[str, Any]) -> float:
     return SEVERITY_PRIORITY_WEIGHT.get(severity, 2.0)
 
 
+def _compatible(unit, incident):
+    required = {str(cap).strip().lower() for cap in incident.get("required_capabilities") or []}
+    available = {str(cap).strip().lower() for cap in unit.get("capabilities") or []}
+    # Explicit capability requirements cannot be satisfied by unknown capability.
+    if str(unit.get("status") or "Available").strip().lower() not in ("available", "active", "limited", "en route", "deployed"):
+        return False
+    if unit.get("availability_verified") is False and (unit.get("source") or "registry") != "registry":
+        return False
+    if unit.get("country") and incident.get("country") and unit["country"] != incident["country"]:
+        return False
+    return not required or bool(required & available)
+
+
 def _compute_route_matrix(
     units: List[Dict[str, Any]],
     incidents: List[Dict[str, Any]],
@@ -81,6 +94,8 @@ def _compute_route_matrix(
     n_total = len(all_points)
     dist_matrix_m = np.zeros((n_total, n_total), dtype=np.float64)
     route_details: Dict[Tuple[int, int], Dict[str, Any]] = {}
+    regional_graphs: Dict[Tuple[float, float], Optional[Tuple[Any, Any]]] = {}
+    regional_errors: List[str] = []
 
     for i in range(n_total):
         for j in range(n_total):
@@ -88,11 +103,55 @@ def _compute_route_matrix(
                 continue
             p_i = all_points[i]
             p_j = all_points[j]
+            local_pair = abs(p_i[0] - p_j[0]) <= 0.45 and abs(p_i[1] - p_j[1]) <= 0.45
+
             if digraph is not None and stats is not None:
-                res = solve_shortest_path_on_digraph(digraph, stats, p_i, p_j, algorithm="astar")
-            else:
+                try:
+                    res = solve_shortest_path_on_digraph(digraph, stats, p_i, p_j, algorithm="astar")
+                except Exception as exc:
+                    from fastapi import HTTPException
+                    if not isinstance(exc, HTTPException) or exc.status_code != 422:
+                        raise
+                    res = {"reachable": False, "distance_km": None, "certainty": "unknown", "road_status": "Unresolved", "coordinates": []}
+            elif not span_ok and local_pair:
+                pair_bbox = default_bbox_for_points([p_i, p_j], pad_deg=0.015)
+                region_key = (round((p_i[0] + p_j[0]) / 2.0, 1), round((p_i[1] + p_j[1]) / 2.0, 1))
+                if region_key not in regional_graphs:
+                    try:
+                        # Include nearby points belonging to the same local operational cluster
+                        cluster_pts = [
+                            pt for pt in all_points
+                            if abs(pt[0] - region_key[0]) <= 0.35 and abs(pt[1] - region_key[1]) <= 0.35
+                        ] or [p_i, p_j]
+                        cluster_bbox = default_bbox_for_points(cluster_pts, pad_deg=0.015)
+                        graph = get_road_graph(cluster_bbox if (cluster_bbox[2] - cluster_bbox[0]) <= 0.6 and (cluster_bbox[3] - cluster_bbox[1]) <= 0.6 else pair_bbox)
+                        regional_graphs[region_key] = build_weighted_digraph(graph, damage_zones)
+                    except Exception as exc:
+                        regional_graphs[region_key] = None
+                        regional_errors.append(str(exc))
+                        logger.warning("Regional road graph unavailable for %s: %s", region_key, exc)
+
+                region_entry = regional_graphs.get(region_key)
+                if region_entry is not None:
+                    reg_digraph, reg_stats = region_entry
+                    try:
+                        res = solve_shortest_path_on_digraph(reg_digraph, reg_stats, p_i, p_j, algorithm="astar")
+                    except Exception as exc:
+                        from fastapi import HTTPException
+                        if not isinstance(exc, HTTPException) or exc.status_code != 422:
+                            raise
+                        res = {"reachable": False, "distance_km": None, "certainty": "unknown", "road_status": "Unresolved", "coordinates": []}
+                else:
+                    res = {"reachable": False, "distance_km": None}
+            elif span_ok:
                 from fastapi import HTTPException
-                raise HTTPException(status_code=503, detail="Road network unavailable or operation area too large. Allocation requires verified endpoint coordinates in one local response area; no straight-line substitute is used.")
+                raise HTTPException(
+                    status_code=503,
+                    detail="Road network unavailable or operation area too large. Allocation requires verified endpoint coordinates in one local response area; no straight-line substitute is used.",
+                )
+            else:
+                # Cross-region pairs (>0.45 deg apart) are left unreachable rather than using straight lines
+                res = {"reachable": False, "distance_km": None}
 
             if res["reachable"] and res["distance_km"] is not None:
                 dist_m = max(1.0, float(res["distance_km"]) * 1000.0)
@@ -103,6 +162,15 @@ def _compute_route_matrix(
             dist_matrix_m[i, j] = dist_m
             if i < len(units) and j >= len(units):
                 route_details[(i, j - len(units))] = res
+            # Matrix indices identify the actual previous stop in a multi-stop tour.
+            route_details[("leg", i, j)] = res
+
+    if regional_errors and not any(v is not None for v in regional_graphs.values()):
+        from fastapi import HTTPException
+        raise HTTPException(
+            status_code=503,
+            detail=f"Road network unavailable for regional allocation: {regional_errors[0]}. No straight-line substitute is used.",
+        )
 
     return route_details, dist_matrix_m
 
@@ -123,7 +191,7 @@ def _solve_hungarian(
         for j in range(n_i):
             inc_demand = int(incidents[j].get("demand", 1))
             dist_m = dist_matrix_m[i, n_u + j]
-            if dist_m >= 1e8 or inc_demand > unit_cap:
+            if dist_m >= 1e8 or inc_demand > unit_cap or not _compatible(units[i], incidents[j]):
                 cost_matrix[i, j] = 1e9
             else:
                 prio = incident_priority_weight(incidents[j])
@@ -153,15 +221,18 @@ def _solve_hungarian(
             {
                 "unit_id": unit["id"],
                 "unit_name": unit.get("name") or str(unit["id"]),
+                "unit_lat": float(unit["latitude"]),
+                "unit_lon": float(unit["longitude"]),
                 "incident_id": inc["id"],
                 "incident_title": inc.get("title") or str(inc["id"]),
+                "incident_lat": float(inc["latitude"]),
+                "incident_lon": float(inc["longitude"]),
                 "priority_score": incident_priority_weight(inc),
                 "demand": int(inc.get("demand", 1)),
                 "stop_order": 1,
-                "route_distance_km": route.get("distance_km")
-                or round(haversine_m(unit["latitude"], unit["longitude"], inc["latitude"], inc["longitude"]) / 1000.0, 3),
-                "eta_minutes": route.get("eta_minutes") or 5,
-                "road_status": route.get("road_status", "Clear"),
+                "route_distance_km": route.get("distance_km"),
+                "eta_minutes": route.get("eta_minutes"),
+                "road_status": route.get("road_status", "Unverified"),
                 "route_coordinates": route.get("coordinates", []),
                 "certainty": pair_cert,
                 "confidence": pair_conf,
@@ -173,7 +244,7 @@ def _solve_hungarian(
         {
             "incident_id": incidents[j]["id"],
             "incident_title": incidents[j].get("title") or str(incidents[j]["id"]),
-            "reason": "No available unit or road blocked",
+            "reason": "No compatible available unit with sufficient capacity and a computed road route",
         }
         for j in range(n_i)
         if j not in assigned_incident_indices
@@ -198,6 +269,10 @@ def _solve_ortools_vrp(
 
     manager = pywrapcp.RoutingIndexManager(num_locations, n_u, starts, ends)
     routing = pywrapcp.RoutingModel(manager)
+    for origin in range(n_u + n_i):
+        for destination in range(n_u, n_u + n_i):
+            if origin != destination and dist_matrix_m[origin, destination] >= 1e8:
+                routing.NextVar(manager.NodeToIndex(origin)).RemoveValue(manager.NodeToIndex(destination))
 
     def distance_callback(from_index: int, to_index: int) -> int:
         from_node = manager.IndexToNode(from_index)
@@ -236,6 +311,13 @@ def _solve_ortools_vrp(
         prio = incident_priority_weight(inc)
         drop_penalty = int(50_000_000 * prio)
         routing.AddDisjunction([manager.NodeToIndex(node_idx)], drop_penalty)
+        allowed = [idx for idx, unit in enumerate(units) if _compatible(unit, inc)]
+        if allowed:
+            for vehicle in range(n_u):
+                if vehicle not in allowed:
+                    routing.VehicleVar(manager.NodeToIndex(node_idx)).RemoveValue(vehicle)
+        else:
+            routing.ActiveVar(manager.NodeToIndex(node_idx)).SetValue(0)
 
     search_params = pywrapcp.DefaultRoutingSearchParameters()
     search_params.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
@@ -268,46 +350,44 @@ def _solve_ortools_vrp(
             if n_u <= next_node < n_u + n_i:
                 i_idx = next_node - n_u
                 inc = incidents[i_idx]
-                stop_order += 1
-                assigned_incident_indices.add(i_idx)
-
                 leg_dist_m = dist_matrix_m[prev_node, next_node]
                 if leg_dist_m >= 1e8:
-                    leg_dist_km = round(
-                        haversine_m(
-                            unit["latitude"] if prev_node < n_u else incidents[prev_node - n_u]["latitude"],
-                            unit["longitude"] if prev_node < n_u else incidents[prev_node - n_u]["longitude"],
-                            inc["latitude"],
-                            inc["longitude"],
-                        )
-                        / 1000.0,
-                        3,
-                    )
-                else:
-                    leg_dist_km = round(float(leg_dist_m) / 1000.0, 3)
+                    index = next_index
+                    continue
+                stop_order += 1
+                assigned_incident_indices.add(i_idx)
+                leg_dist_km = round(float(leg_dist_m) / 1000.0, 3)
 
-                route = route_details.get((v_idx, i_idx), {})
+                route = route_details.get(("leg", prev_node, next_node), {})
                 inc_conf, inc_cert = resolve_confidence_and_certainty(
-                    inc.get("confidence"), inc.get("certainty"), default_confidence=0.75
+                    inc.get("confidence"), inc.get("certainty"), default_confidence=0.0
                 )
-                route_cert = route.get("certainty", "likely")
-                route_conf = float(route.get("confidence", 0.65))
+                route_cert = route.get("certainty", "unknown")
+                route_conf = float(route.get("confidence", 0.0))
                 pair_cert = weakest_certainty([inc_cert, route_cert])
                 pair_conf = round(min(inc_conf, route_conf), 4)
+                start_point = ((unit["latitude"], unit["longitude"]) if prev_node < n_u else
+                               (incidents[prev_node - n_u]["latitude"], incidents[prev_node - n_u]["longitude"]))
 
                 assignments.append(
                     {
                         "unit_id": unit["id"],
                         "unit_name": unit.get("name") or str(unit["id"]),
+                        "unit_lat": float(unit["latitude"]),
+                        "unit_lon": float(unit["longitude"]),
                         "incident_id": inc["id"],
                         "incident_title": inc.get("title") or str(inc["id"]),
+                        "incident_lat": float(inc["latitude"]),
+                        "incident_lon": float(inc["longitude"]),
                         "priority_score": incident_priority_weight(inc),
                         "demand": max(1, int(inc.get("demand", 1))),
                         "stop_order": stop_order,
                         "route_distance_km": leg_dist_km,
-                        "eta_minutes": max(1, round((leg_dist_km / 35.0) * 60.0)),
-                        "road_status": route.get("road_status", "Clear"),
+                        "eta_minutes": route.get("eta_minutes"),
+                        "road_status": route.get("road_status", "Unverified"),
                         "route_coordinates": route.get("coordinates", []),
+                        "route_start_lat": float(start_point[0]),
+                        "route_start_lon": float(start_point[1]),
                         "certainty": pair_cert,
                         "confidence": pair_conf,
                         "solver": "ortools_vrp",

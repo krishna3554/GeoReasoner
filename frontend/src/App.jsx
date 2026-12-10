@@ -4,6 +4,7 @@ import ProtectedRoute from "./components/protectedRoute";
 import Sidebar from "./components/Sidebar";
 const Login = lazy(() => import("./pages/Login"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
+const ResponseAssistant = lazy(() => import("./pages/ResponseAssistant"));
 const DisasterMap = lazy(() => import("./pages/DisasterMap"));
 const Incidents = lazy(() => import("./pages/Incidents"));
 const DamageAnalysis = lazy(() => import("./pages/DamageAnalysis"));
@@ -29,6 +30,7 @@ function AppContent() {
             <Route element={<ProtectedRoute />}>
               <Route element={<RoleProtectedRoute />}>
                 <Route path="/" element={<Dashboard />} />
+                <Route path="/assistant" element={<ResponseAssistant />} />
                 <Route path="/map" element={<DisasterMap />} />
                 <Route path="/incidents" element={<Incidents />} />
                 <Route path="/damage-analysis" element={<DamageAnalysis />} />

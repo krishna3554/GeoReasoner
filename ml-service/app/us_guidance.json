@@ -3,18 +3,30 @@
     "hazards": ["flood"],
     "source": "https://www.cdc.gov/floods/safety/floodwater-after-a-disaster-or-emergency-safety.html",
     "retrieved_on": "2026-12-09",
-    "excerpt": "Always follow warnings about flooded roads. Don't drive in flooded areas."
+    "excerpt": "Follow flooded-road warnings and avoid driving or walking through floodwater. Water can sweep vehicles away or stall them. Keep children away from floodwater and avoid contact with contaminated water."
   },
   {
     "hazards": ["fire"],
     "source": "https://www.weather.gov/safety/wildfire-set",
     "retrieved_on": "2026-12-09",
-    "excerpt": "Follow instructions issued by local officials. Leave immediately if ordered!"
+    "excerpt": "Follow local officials' instructions and evacuate immediately when ordered. Prepare emergency items, monitor local emergency management and National Weather Service information, and fuel your vehicle in case evacuation becomes necessary."
   },
   {
     "hazards": ["earthquake"],
     "source": "https://www.cdc.gov/earthquakes/safety/stay-safe-after-an-earthquake.html",
     "retrieved_on": "2026-12-09",
-    "excerpt": "Do not enter a damaged building. Wait until local authorities tell you it is safe to go inside."
+    "excerpt": "Keep out of damaged buildings until local authorities authorize entry. Leave if shifting sounds suggest collapse. Expect aftershocks, avoid fallen power lines, and report electrical hazards."
+  },
+  {
+    "hazards": ["cyclone", "infrastructure"],
+    "source": "https://www.weather.gov/safety/hurricane-after",
+    "retrieved_on": "2026-12-10",
+    "excerpt": "After a hurricane, return to an evacuated area only after officials say it is safe. Limit driving and avoid flooded roads and washed-out bridges. Watch for fallen objects, electrical wires and weakened roads or structures. Stay outside buildings surrounded by floodwater, damaged by fire, smelling of gas, or lacking official safety clearance. Operate portable generators outside homes and garages."
+  },
+  {
+    "hazards": ["tornado"],
+    "source": "https://www.weather.gov/safety/tornado-during",
+    "retrieved_on": "2026-12-10",
+    "excerpt": "During a tornado warning, take shelter in a basement, safe room or interior room away from windows. Follow the workplace or school's tornado shelter plan. Avoid large open rooms. Outside, seek a sturdy building; sheds, mobile homes and tents do not provide safe shelter. Continue monitoring local news or NOAA Weather Radio."
   }
 ]

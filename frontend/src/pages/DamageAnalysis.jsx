@@ -1,3 +1,4 @@
+import EvidenceImage from "../components/EvidenceImage";
 import { useEffect, useMemo, useState } from "react";
 import {
   BrainCircuit,
@@ -14,10 +15,11 @@ import {
   X,
   Users,
 } from "lucide-react";
-import { getDamageAnalyses, runDamageAnalysis } from "../api/damageAnalysis";
-import { getIncidents } from "../api/incidents";
-import { getCertaintyMeta } from "../utils/certainty";
+import { getDamageAnalyses, runDamageAnalysis, estimateAnalysisPopulation } from "../api/damageAnalysis";
+import { getIncidents, estimatePopulation } from "../api/incidents";
+import { getModelConfidenceMeta } from "../utils/certainty";
 import useEscapeKey from "../hooks/useEscapeKey";
+import Glass from "../components/SurfaceCard";
 
 const API_ORIGIN = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/api\/?$/, "");
 
@@ -37,15 +39,7 @@ const statusStyles = {
   Monitoring: "text-cyan-400",
 };
 
-function Glass({ children, className = "" }) {
-  return (
-    <div
-      className={`border border-cyan-400/15 bg-[#071522]/75 backdrop-blur-xl ${className}`}
-    >
-      {children}
-    </div>
-  );
-}
+
 
 function resolveImageUrl(url) {
   if (!url) return null;
@@ -81,9 +75,53 @@ export default function DamageAnalysis() {
   const [maxLon, setMaxLon] = useState(AOI_PRESETS[0].max_lon);
   const [preFile, setPreFile] = useState(null);
   const [postFile, setPostFile] = useState(null);
+  const [preMetadata, setPreMetadata] = useState(null);
+  const [postMetadata, setPostMetadata] = useState(null);
+  const [affectedInput, setAffectedInput] = useState("");
+  const [popBusy, setPopBusy] = useState(false);
+  const [popPreview, setPopPreview] = useState(null);
 
   useEscapeKey(Boolean(selectedDamage), () => setSelectedDamage(null));
   useEscapeKey(showAnalyzeModal, () => setShowAnalyzeModal(false));
+
+  const handleEstimateModalPopulation = async () => {
+    const hasBounds = minLat !== "" && minLon !== "" && maxLat !== "" && maxLon !== "";
+    if (!hasBounds && !incidentId) {
+      setAnalyzeError("Enter AOI bounding box or select a located incident first.");
+      return;
+    }
+    setPopBusy(true);
+    setAnalyzeError("");
+    try {
+      const est = await estimatePopulation(
+        hasBounds
+          ? { bbox: [Number(minLon), Number(minLat), Number(maxLon), Number(maxLat)] }
+          : { incident_id: incidentId, radius_m: 500 }
+      );
+      setPopPreview(est);
+    } catch (err) {
+      setAnalyzeError(err.message || "WorldPop estimation failed");
+    } finally {
+      setPopBusy(false);
+    }
+  };
+
+  const handleEstimateExistingPopulation = async (analysisObj) => {
+    if (!analysisObj?.dbId) return;
+    setPopBusy(true);
+    setError("");
+    try {
+      const res = await estimateAnalysisPopulation(analysisObj.dbId);
+      if (res.analysis) {
+        setRecords((prev) => prev.map((r) => (r.dbId === res.analysis.dbId ? res.analysis : r)));
+        setSelectedDamage(res.analysis);
+      }
+    } catch (err) {
+      setError(err.message || "Failed to estimate population for analysis");
+    } finally {
+      setPopBusy(false);
+    }
+  };
 
   const loadAnalyses = async () => {
     try {
@@ -156,14 +194,16 @@ export default function DamageAnalysis() {
       const formData = new FormData();
       formData.append("pre_image", preFile);
       formData.append("post_image", postFile);
+      if (preMetadata) formData.append("pre_metadata", preMetadata);
+      if (postMetadata) formData.append("post_metadata", postMetadata);
       formData.append("title", title || "AOI Bi-Temporal Assessment");
       formData.append("location", location || "Uploaded image area");
       formData.append("hazard_type", hazardType);
       if (incidentId) formData.append("incident_id", incidentId);
-      formData.append("min_lat", minLat);
-      formData.append("min_lon", minLon);
-      formData.append("max_lat", maxLat);
-      formData.append("max_lon", maxLon);
+      for (const [key, value] of Object.entries({ min_lat: minLat, min_lon: minLon, max_lat: maxLat, max_lon: maxLon })) {
+        if (value !== "") formData.append(key, value);
+      }
+      if (affectedInput !== "") formData.append("affected_people", affectedInput);
 
       const res = await runDamageAnalysis(formData);
       if (res.analysis) {
@@ -176,6 +216,9 @@ export default function DamageAnalysis() {
       setShowAnalyzeModal(false);
       setPreFile(null);
       setPostFile(null);
+      setPreMetadata(null); setPostMetadata(null);
+      setAffectedInput("");
+      setPopPreview(null);
     } catch (err) {
       console.error("Run damage analysis error:", err);
       setAnalyzeError(err.message || "Damage analysis failed");
@@ -280,15 +323,15 @@ export default function DamageAnalysis() {
               <TrendingUp size={16} className="text-orange-400" />
             </div>
             <p className="mt-2 text-2xl font-semibold">{records.some(r => r.affected != null) ? totalAffected.toLocaleString() : "Unknown"}</p>
-            <p className="mt-1 text-[9px] text-orange-400">Estimated impact</p>
+            <p className="mt-1 text-[9px] text-orange-400">Assessment estimates may overlap</p>
           </Glass>
 
           <Glass className="rounded-xl p-4">
             <div className="flex items-center justify-between">
-              <p className="text-[9px] text-slate-500">AI CONFIDENCE</p>
+              <p className="text-[9px] text-slate-500">MODEL CONFIDENCE</p>
               <BrainCircuit size={16} className="text-cyan-400" />
             </div>
-            <p className="mt-2 text-2xl font-semibold text-cyan-400">{averageConfidence}%</p>
+            <p className="mt-2 text-2xl font-semibold text-cyan-400">{records.length ? `${averageConfidence}%` : "N/A"}</p>
             <p className="mt-1 text-[9px] text-slate-500">Average detection confidence</p>
           </Glass>
         </div>
@@ -343,7 +386,7 @@ export default function DamageAnalysis() {
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {filteredRecords.map((item) => {
-              const certMeta = getCertaintyMeta(item.certainty, item.confidence);
+              const certMeta = getModelConfidenceMeta(item.certainty, item.confidence);
               const imgSrc = resolveImageUrl(item.image);
 
               return (
@@ -354,7 +397,7 @@ export default function DamageAnalysis() {
                   {/* IMAGE */}
                   <div className="relative h-44 overflow-hidden bg-slate-900">
                     {imgSrc ? (
-                      <img
+                      <EvidenceImage
                         src={imgSrc}
                         alt={item.title}
                         className="h-full w-full object-cover transition duration-500 hover:scale-105"
@@ -452,7 +495,7 @@ export default function DamageAnalysis() {
             <FileWarning size={28} className="mx-auto text-slate-600" />
             <p className="mt-3 text-sm text-slate-400">No damage analyses recorded yet</p>
             <p className="mt-1 text-xs text-slate-500">
-              Upload a pre- and post-disaster image pair with AOI bounds to classify building footprints.
+              Upload a pre/post image pair. Use RGB GeoTIFFs or full-image bounds to map assessments.
             </p>
             <button
               onClick={() => setShowAnalyzeModal(true)}
@@ -470,7 +513,7 @@ export default function DamageAnalysis() {
       {/* ================================================= */}
 
       {selectedDamage && (() => {
-        const certMeta = getCertaintyMeta(selectedDamage.certainty, selectedDamage.confidence);
+        const certMeta = getModelConfidenceMeta(selectedDamage.certainty, selectedDamage.confidence);
         const postSrc = resolveImageUrl(selectedDamage.post_image_url || selectedDamage.image);
         const preSrc = resolveImageUrl(selectedDamage.pre_image_url);
         const counts = selectedDamage.summary?.counts_by_damage_class || {};
@@ -509,12 +552,15 @@ export default function DamageAnalysis() {
               {/* SCROLLABLE CONTENT */}
               <div className="min-h-0 flex-1 overflow-y-auto p-5 scrollbar-thin scrollbar-thumb-cyan-400/30 scrollbar-track-transparent">
                 <div className="space-y-5">
+                  {selectedDamage.summary?.warning && <p role="status" className="operation-caveat">{selectedDamage.summary.warning}</p>}
+                  {selectedDamage.summary?.georeferencing_source === "geotiff" && <p className="operation-caveat">Location read from GeoTIFF metadata · Both dates aligned to WGS84.</p>}
+                  {selectedDamage.summary?.georeferencing_source === "xbd_label_control_points" && <p className="operation-caveat">Location recovered from matching xBD geographic control points · Both dates aligned to WGS84.</p>}
                   {/* PRE / POST IMAGES */}
                   {(postSrc || preSrc) && (
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       {preSrc && (
                         <div className="relative overflow-hidden rounded-xl border border-white/10">
-                          <img
+                          <EvidenceImage
                             src={preSrc}
                             alt="Pre-disaster"
                             className="h-52 w-full object-cover"
@@ -527,7 +573,7 @@ export default function DamageAnalysis() {
                       )}
                       {postSrc && (
                         <div className="relative overflow-hidden rounded-xl border border-white/10">
-                          <img
+                          <EvidenceImage
                             src={postSrc}
                             alt="Post-disaster"
                             className="h-52 w-full object-cover"
@@ -569,13 +615,13 @@ export default function DamageAnalysis() {
                     </div>
 
                     <div className="rounded-lg border border-white/10 p-3">
-                      <p className="text-[8px] text-slate-500">STRUCTURAL RISK</p>
+                      <p className="text-[8px] text-slate-500">MODEL SEVERITY</p>
                       <p className="mt-1 text-xs font-semibold">{selectedDamage.structural}</p>
                     </div>
                   </div>
 
                   {/* PER-CLASS BREAKDOWN */}
-                  <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
+                  {selectedDamage.summary?.geometry_source !== "image_pair" && <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
                     <p className="mb-3 text-[9px] tracking-wider text-cyan-400">
                       FOOTPRINT / CELL CLASSIFICATION BREAKDOWN
                     </p>
@@ -587,7 +633,7 @@ export default function DamageAnalysis() {
                         </div>
                       ))}
                     </div>
-                  </div>
+                  </div>}
 
                   {/* DESCRIPTION */}
                   <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
@@ -596,6 +642,20 @@ export default function DamageAnalysis() {
                       {selectedDamage.description}
                     </p>
                   </div>
+
+                  {selectedDamage.summary?.reference_annotations && <section className="operation-panel">
+                    <h3>Historical benchmark comparison</h3>
+                    <p className="operation-caveat">Model output is not field confirmation. These columns use different geometries: model OSM footprints / grid cells versus original xBD building annotations. This is not a matched-building accuracy score.</p>
+                    <table style={{ width: '100%', fontSize: 12, textAlign: 'left', borderCollapse: 'collapse' }}>
+                      <thead><tr><th>Damage class</th><th>Model features</th><th>xBD human labels</th></tr></thead>
+                      <tbody>{['no-damage', 'minor-damage', 'major-damage', 'destroyed'].map(damageClass => <tr key={damageClass}>
+                        <td style={{ padding: '7px 0' }}>{damageClass}</td><td>{counts[damageClass] ?? 0}</td>
+                        <td>{selectedDamage.summary.reference_annotations.counts_by_damage_class[damageClass] ?? 0}</td>
+                      </tr>)}</tbody>
+                    </table>
+                    <a href={selectedDamage.summary.reference_annotations.source_url} target="_blank" rel="noreferrer" className="text-xs text-cyan-500">Original xBD annotation source ↗</a>
+                    <p className="mt-2 text-xs">{selectedDamage.summary.historical_caveat}</p>
+                  </section>}
 
                   {/* DAMAGE STATISTICS */}
                   <div>
@@ -611,10 +671,28 @@ export default function DamageAnalysis() {
 
                       <div className="rounded-xl border border-orange-400/15 bg-orange-500/5 p-4">
                         <UsersIcon />
-                        <p className="mt-3 text-[9px] text-slate-500">PEOPLE AFFECTED</p>
+                        <p className="mt-3 text-[9px] text-slate-500">
+                          {selectedDamage.affected_source === "worldpop_2026"
+                            ? "EST. POPULATION IN AOI (WORLDPOP)"
+                            : "PEOPLE AFFECTED"}
+                        </p>
                         <p className="mt-1 text-xl font-semibold">
                           {selectedDamage.affected == null ? "Unknown" : Number(selectedDamage.affected).toLocaleString()}
                         </p>
+                        {selectedDamage.population_estimate && (
+                          <p className="mt-1 text-[10px] text-slate-500">
+                            {selectedDamage.population_estimate.area_km2} km² ·{" "}
+                            {Math.round(selectedDamage.population_estimate.population_density_per_km2 || 0).toLocaleString()}/km² · 100 m residential baseline
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          disabled={popBusy}
+                          onClick={() => handleEstimateExistingPopulation(selectedDamage)}
+                          className="mt-2 rounded border border-cyan-400/25 bg-cyan-400/10 px-2 py-1 text-[10px] font-medium text-cyan-300 hover:bg-cyan-400/20 disabled:opacity-50"
+                        >
+                          {popBusy ? "Estimating…" : "Refresh WorldPop baseline"}
+                        </button>
                       </div>
 
                       <div className="rounded-xl border border-cyan-400/15 bg-cyan-400/5 p-4">
@@ -634,12 +712,12 @@ export default function DamageAnalysis() {
                         <p className="text-[9px] tracking-wider text-cyan-400">
                           RULE-BASED RESCUE PLAN ({rescuePlan.rule_id})
                         </p>
-                        <span className={getCertaintyMeta(rescuePlan.certainty, rescuePlan.confidence).badgeClass}>
-                          {rescuePlan.certainty}
+                        <span className={getModelConfidenceMeta(rescuePlan.certainty, rescuePlan.confidence).badgeClass}>
+                          Project recommendation
                         </span>
                       </div>
                       <p className="mt-2 text-xs text-slate-300">
-                        Priority: <strong className="uppercase">{rescuePlan.priority}</strong> · Target window:{" "}
+                        Priority: <strong className="uppercase">{rescuePlan.priority}</strong> · Project planning target:{" "}
                         <strong>{rescuePlan.response_window_minutes} min</strong>
                       </p>
                       <p className="mt-2 text-xs text-slate-300">
@@ -724,6 +802,7 @@ export default function DamageAnalysis() {
                 type="button"
                 onClick={() => setShowAnalyzeModal(false)}
                 className="text-slate-500 hover:text-white"
+                aria-label="Close assessment form"
               >
                 <X size={18} />
               </button>
@@ -738,7 +817,8 @@ export default function DamageAnalysis() {
             <div className="space-y-4 max-h-[65vh] overflow-y-auto">
               <label className="block">Linked incident<select className="w-full p-2" value={incidentId} onChange={e => setIncidentId(e.target.value)}><option value="">Unlinked assessment</option>{incidentOptions.map(i => <option key={i.id} value={i.id}>{i.title}</option>)}</select></label>
               <label className="block">Import image bounds JSON<input type="file" accept=".json,application/json" onChange={importBounds} /></label>
-              <p className="text-xs">Use aligned pre/post images of the same footprint. Leave all four bounds blank for image-only classification (no map overlay). For mapping, enter the actual full-image WGS84 bounds; never approximate them from a city location.</p>
+              <details><summary>Have matching xBD label JSON files?</summary><p className="text-xs">Optional: geographic and pixel control points recover each image's full transform. Select the original matching label for each date and leave manual bounds blank.</p><label className="block">Pre-image xBD metadata<input type="file" accept=".json,application/json" onChange={e => setPreMetadata(e.target.files?.[0] || null)} /></label><label className="block">Post-image xBD metadata<input type="file" accept=".json,application/json" onChange={e => setPostMetadata(e.target.files?.[0] || null)} /></label></details>
+              <p className="text-xs">Upload both dates for the same area. RGB GeoTIFFs use their embedded coordinates and align automatically. For PNG/JPEG pairs, enter full-image WGS84 bounds for mapping, or leave them blank for image-only assessment.</p>
               <div className="flex flex-wrap gap-2">
                 {AOI_PRESETS.map((preset) => (
                   <button
@@ -754,8 +834,9 @@ export default function DamageAnalysis() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-[10px] text-slate-500">TITLE</label>
+                  <label htmlFor="assessment-title" className="mb-1 block text-[10px] text-slate-500">TITLE</label>
                   <input
+                    id="assessment-title"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-xs"
@@ -763,8 +844,9 @@ export default function DamageAnalysis() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[10px] text-slate-500">LOCATION</label>
+                  <label htmlFor="assessment-location" className="mb-1 block text-[10px] text-slate-500">LOCATION</label>
                   <input
+                    id="assessment-location"
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-xs"
@@ -774,9 +856,10 @@ export default function DamageAnalysis() {
               </div>
 
               <div>
-                <label className="mb-1 block text-[10px] text-slate-500">HAZARD TYPE</label>
+                <label htmlFor="assessment-hazardType" className="mb-1 block text-[10px] text-slate-500">HAZARD TYPE</label>
                 <select
-                  value={hazardType}
+                  id="assessment-hazardType"
+                    value={hazardType}
                   onChange={(e) => setHazardType(e.target.value)}
                   className="w-full rounded-lg border border-white/10 bg-[#071522] px-3 py-2 text-xs"
                 >
@@ -789,8 +872,9 @@ export default function DamageAnalysis() {
 
               <div className="grid grid-cols-4 gap-2">
                 <div>
-                  <label className="mb-1 block text-[9px] text-slate-500">MIN LAT</label>
+                  <label htmlFor="assessment-minLat" className="mb-1 block text-[9px] text-slate-500">MIN LAT</label>
                   <input
+                    id="assessment-minLat"
                     value={minLat}
                     onChange={(e) => setMinLat(e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-black/20 px-2.5 py-2 text-xs"
@@ -798,8 +882,9 @@ export default function DamageAnalysis() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[9px] text-slate-500">MIN LON</label>
+                  <label htmlFor="assessment-minLon" className="mb-1 block text-[9px] text-slate-500">MIN LON</label>
                   <input
+                    id="assessment-minLon"
                     value={minLon}
                     onChange={(e) => setMinLon(e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-black/20 px-2.5 py-2 text-xs"
@@ -807,8 +892,9 @@ export default function DamageAnalysis() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[9px] text-slate-500">MAX LAT</label>
+                  <label htmlFor="assessment-maxLat" className="mb-1 block text-[9px] text-slate-500">MAX LAT</label>
                   <input
+                    id="assessment-maxLat"
                     value={maxLat}
                     onChange={(e) => setMaxLat(e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-black/20 px-2.5 py-2 text-xs"
@@ -816,8 +902,9 @@ export default function DamageAnalysis() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[9px] text-slate-500">MAX LON</label>
+                  <label htmlFor="assessment-maxLon" className="mb-1 block text-[9px] text-slate-500">MAX LON</label>
                   <input
+                    id="assessment-maxLon"
                     value={maxLon}
                     onChange={(e) => setMaxLon(e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-black/20 px-2.5 py-2 text-xs"
@@ -826,12 +913,41 @@ export default function DamageAnalysis() {
                 </div>
               </div>
 
+              <div className="rounded-xl border border-white/10 bg-black/20 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[10px] text-slate-400">
+                    REPORTED PEOPLE AFFECTED (optional)
+                  </label>
+                  <button
+                    type="button"
+                    disabled={popBusy}
+                    onClick={handleEstimateModalPopulation}
+                    className="rounded border border-cyan-400/30 bg-cyan-400/10 px-2.5 py-1 text-[10px] font-medium text-cyan-300 hover:bg-cyan-400/20 disabled:opacity-50"
+                  >
+                    {popBusy ? "Querying WorldPop…" : "Preview WorldPop baseline"}
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  value={affectedInput}
+                  onChange={(e) => setAffectedInput(e.target.value)}
+                  placeholder="Leave blank to auto-estimate AOI population via WorldPop 100m"
+                  className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-xs"
+                />
+                {popPreview && (
+                  <p className="mt-1.5 text-[10px] text-slate-400">
+                    WorldPop baseline: ~{popPreview.estimated_population.toLocaleString()} residents ({popPreview.area_km2} km² · {Math.round(popPreview.population_density_per_km2 || 0).toLocaleString()}/km²).
+                  </p>
+                )}
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/20 p-4 text-center hover:border-cyan-400/40">
                   <Upload size={18} className="mb-1 text-cyan-400" />
                   <span className="text-xs font-medium">Pre-Disaster Image</span>
                   <span className="mt-1 text-[10px] text-slate-500">
-                    {preFile ? preFile.name : "Select PNG/JPG/WEBP"}
+                    {preFile ? preFile.name : "Select RGB GeoTIFF / PNG / JPG"}
                   </span>
                   <input
                     type="file"
@@ -845,7 +961,7 @@ export default function DamageAnalysis() {
                   <Upload size={18} className="mb-1 text-cyan-400" />
                   <span className="text-xs font-medium">Post-Disaster Image</span>
                   <span className="mt-1 text-[10px] text-slate-500">
-                    {postFile ? postFile.name : "Select PNG/JPG/WEBP"}
+                    {postFile ? postFile.name : "Select RGB GeoTIFF / PNG / JPG"}
                   </span>
                   <input
                     type="file"

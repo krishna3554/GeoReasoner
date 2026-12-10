@@ -53,6 +53,11 @@ export function getCertaintyMeta(certainty, confidence) {
   };
 }
 
+export function getModelConfidenceMeta(certainty, confidence) {
+  const meta = getCertaintyMeta(certainty, confidence);
+  return { ...meta, label: { confirmed: "High model confidence", likely: "Medium model confidence", unknown: "Low / unknown model confidence" }[meta.tier] };
+}
+
 export function getGeoJsonFeatureStyle(feature) {
   const props = feature?.properties || {};
   const color = DAMAGE_CLASS_COLORS[props.damage_class] || "#6F6B63";

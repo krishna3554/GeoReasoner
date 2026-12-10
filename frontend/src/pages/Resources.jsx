@@ -1,11 +1,14 @@
-import { useMemo,  useEffect, useState } from "react";
+import { useMemo, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Box,
   CheckCircle2,
   ChevronDown,
   Clock3,
   Filter,
+  Globe,
   MapPin,
+  Navigation,
   Package,
   Plus,
   Search,
@@ -25,22 +28,23 @@ import {
   createResourceAssignment,
   updateResourceAssignment,
   getAllAssignments,
+  getDocumentedDeployments,
   autoAllocateResources,
+  matchNearestResources,
+  fetchLiveOsmResources,
+  importOsmResources,
 } from "../api/resources";
 
 import { getIncidents } from "../api/incidents";
 import { getCertaintyMeta } from "../utils/certainty";
+import { coordinates } from "../utils/coordinates";
+import OperationalMap from "../components/OperationalMap";
 import useEscapeKey from "../hooks/useEscapeKey";
+import Glass from "../components/SurfaceCard";
+import ResourceCapabilityFields from "../components/ResourceCapabilityFields";
+import { DocumentedDeployments } from "../components/IncidentSources";
 
-function Glass({ children, className = "" }) {
-  return (
-    <div
-      className={`border border-cyan-400/15 bg-[#071522]/80 backdrop-blur-xl ${className}`}
-    >
-      {children}
-    </div>
-  );
-}
+
 
 
 
@@ -107,6 +111,7 @@ function resourceIcon(category) {
 ========================= */
 
 export default function Resources() {
+  const navigate = useNavigate();
   const [resources, setResources] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -120,6 +125,13 @@ export default function Resources() {
   const [selectedResource, setSelectedResource] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
   const [incidents, setIncidents] = useState([]);
+  const [documentedDeployments, setDocumentedDeployments] = useState([]);
+  useEffect(() => {
+    let active = true;
+    getDocumentedDeployments().then(rows => { if (active) setDocumentedDeployments(rows); })
+      .catch(error => { if (active) setError(error.message); });
+    return () => { active = false; };
+  }, []);
   const [showAssignmentForm, setShowAssignmentForm] = useState(false);
   const [assignmentIncident, setAssignmentIncident] = useState("");
   const [assignmentQuantity, setAssignmentQuantity] = useState("");
@@ -133,6 +145,10 @@ export default function Resources() {
   const [newLongitude, setNewLongitude] = useState("");
   const [newLocation, setNewLocation] = useState("");
   const [newQuantity, setNewQuantity] = useState("");
+  const [newCapabilities, setNewCapabilities] = useState([]);
+  const [newInventoryUnit, setNewInventoryUnit] = useState("unit");
+  const [newAvailabilityVerified, setNewAvailabilityVerified] = useState(false);
+  const [savingInventory, setSavingInventory] = useState(false);
 
   const [showAllocateModal, setShowAllocateModal] = useState(false);
   const [allocating, setAllocating] = useState(false);
@@ -140,9 +156,22 @@ export default function Resources() {
   const [allocationError, setAllocationError] = useState("");
   const [updatingAssignmentId, setUpdatingAssignmentId] = useState(null);
 
+  const [showLiveMatcher, setShowLiveMatcher] = useState(false);
+  const [matchIncidentId, setMatchIncidentId] = useState("");
+  const [matchLat, setMatchLat] = useState("");
+  const [matchLon, setMatchLon] = useState("");
+  const [matchType, setMatchType] = useState("Flood");
+  const [matchRadius, setMatchRadius] = useState("5000");
+  const [matcherLoading, setMatcherLoading] = useState(false);
+  const [matcherError, setMatcherError] = useState("");
+  const [matcherNotice, setMatcherNotice] = useState("");
+  const [matcherResult, setMatcherResult] = useState(null);
+  const matchPoint = coordinates({ latitude: matchLat, longitude: matchLon });
+
   useEscapeKey(Boolean(selectedResource), () => setSelectedResource(null));
   useEscapeKey(showCreate, () => setShowCreate(false));
   useEscapeKey(showAllocateModal, () => setShowAllocateModal(false));
+  useEscapeKey(showLiveMatcher, () => setShowLiveMatcher(false));
 
   const openResourceDetails = async (resource) => {
     try {
@@ -360,6 +389,15 @@ export default function Resources() {
         }));
 
         setIncidents(formattedIncidents);
+        const firstLocated = formattedIncidents.find(
+          (i) => i.latitude != null && i.longitude != null && i.status !== "Resolved"
+        );
+        if (firstLocated) {
+          setMatchIncidentId(String(firstLocated.id));
+          setMatchLat(String(firstLocated.latitude));
+          setMatchLon(String(firstLocated.longitude));
+          setMatchType(firstLocated.type || "Flood");
+        }
       } catch (err) {
         console.error("Failed to load incidents:", err);
       }
@@ -367,6 +405,109 @@ export default function Resources() {
 
     loadIncidents();
   }, []);
+
+  const handleMatcherIncidentChange = (incId) => {
+    setMatchIncidentId(incId);
+    const found = incidents.find((i) => String(i.id) === String(incId));
+    if (found && found.latitude != null && found.longitude != null) {
+      setMatchLat(String(found.latitude));
+      setMatchLon(String(found.longitude));
+      setMatchType(found.type || "Flood");
+    }
+  };
+
+  const handleRunLiveMatch = async (onlyOsm = false) => {
+    setMatcherLoading(true);
+    setMatcherError("");
+    setMatcherNotice("");
+    try {
+      if (!matchIncidentId && !matchPoint) throw new Error("Select a located incident or provide valid target coordinates.");
+      const payload = matchIncidentId
+        ? {
+            incident_id: matchIncidentId,
+            incident_type: matchType,
+            include_live: true,
+            radius_m: Number(matchRadius) || 5000,
+            limit: 15,
+          }
+        : {
+            latitude: Number(matchLat),
+            longitude: Number(matchLon),
+            incident_type: matchType,
+            include_live: true,
+            radius_m: Number(matchRadius) || 5000,
+            limit: 15,
+          };
+
+      if (onlyOsm) {
+        const live = await fetchLiveOsmResources(payload);
+        setMatcherResult((prev) => ({
+          target: live.target || prev?.target,
+          registry_matches: prev?.registry_matches || [],
+          live_osm_matches: live.resources || [],
+          live_osm_meta: {
+            source: live.source,
+            overpass_endpoint: live.overpass_endpoint,
+            total_found: live.total_found,
+            radius_m: live.radius_m,
+          },
+          nearest_match: prev?.registry_matches?.[0] || live.nearest_match || null,
+        }));
+        setMatcherNotice(
+          `Fetched ${live.total_found || 0} live emergency facility(ies) around target via OpenStreetMap Overpass.`
+        );
+      } else {
+        const res = await matchNearestResources(payload);
+        setMatcherResult(res);
+        setMatcherNotice(
+          `Ranked ${res.registry_matches?.length || 0} registry unit(s) and ${res.live_osm_matches?.length || 0} live OSM facility(ies) for ${res.target?.incidentType || matchType}.`
+        );
+      }
+    } catch (err) {
+      setMatcherError(err.message || "Failed to fetch or match live resources");
+    } finally {
+      setMatcherLoading(false);
+    }
+  };
+
+  const handleImportLiveItems = async (items) => {
+    if (!items?.length) return;
+    setMatcherLoading(true);
+    setMatcherError("");
+    try {
+      const res = await importOsmResources(items);
+      setMatcherNotice(res.message);
+      await loadAllResourceData();
+      await handleRunLiveMatch(false);
+    } catch (err) {
+      setMatcherError(err.message || "Failed to import live resources");
+    } finally {
+      setMatcherLoading(false);
+    }
+  };
+
+  const handleAssignMatchedUnit = async (unit) => {
+    if (!matchIncidentId || !unit?.id) {
+      setMatcherError("Select an active incident first to assign this unit.");
+      return;
+    }
+    setMatcherLoading(true);
+    setMatcherError("");
+    try {
+      await createResourceAssignment({
+        resource_id: unit.id,
+        incident_id: matchIncidentId,
+        quantity: 1,
+      });
+      setMatcherNotice(`Assigned ${unit.resource_code || ""} · ${unit.name} (${unit.distance_km} km away).`);
+      await loadAllResourceData();
+      await handleRunLiveMatch(false);
+    } catch (err) {
+      setMatcherError(err.message || "Failed to assign matched resource");
+    } finally {
+      setMatcherLoading(false);
+    }
+  };
 
   /* =========================
      FILTER
@@ -446,6 +587,7 @@ export default function Resources() {
     setError("Please fill in all required fields.");
     return;
   }
+  if (newAvailabilityVerified && !newCapabilities.length) { setError("Select the confirmed capabilities before verifying availability."); return; }
 
   try {
     setError("");
@@ -459,6 +601,9 @@ export default function Resources() {
       longitude: newLongitude === "" ? null : Number(newLongitude),
       status: "Available",
       quantity: Number(newQuantity),
+      ...(newCapabilities.length ? { capabilities: newCapabilities } : {}),
+      inventory_unit: newInventoryUnit,
+      availability_verified: newAvailabilityVerified,
       description:
         "New emergency resource added to the GeoReasoner resource registry.",
     });
@@ -483,6 +628,8 @@ export default function Resources() {
     setNewType("");
     setNewLocation("");
     setNewQuantity("");
+    setNewCapabilities([]); setNewInventoryUnit("unit"); setNewAvailabilityVerified(false);
+    window.dispatchEvent(new Event("operations:changed"));
   } catch (err) {
     console.error("Failed to create resource:", err);
     setError(err.message || "Failed to create resource");
@@ -677,6 +824,13 @@ export default function Resources() {
           ))}
         </div>
 
+        <details className="mb-4 rounded-xl border p-3" style={{ borderColor: 'var(--line)', flexShrink: 0 }}>
+          <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Official historical deployments ({documentedDeployments.length}) · separate from live inventory</summary>
+          <div style={{ maxHeight: 280, overflowY: 'auto', paddingTop: 12 }}>
+            <DocumentedDeployments deployments={documentedDeployments} />
+          </div>
+        </details>
+
         {/* =========================
             TOOLBAR
         ========================= */}
@@ -750,6 +904,17 @@ export default function Resources() {
                 <option>Active</option>
               </select>
             </div>
+
+            <button
+              onClick={() => {
+                setShowLiveMatcher(true);
+                if (!matcherResult) handleRunLiveMatch(false);
+              }}
+              className="flex h-11 items-center gap-2 rounded-lg border border-cyan-400/20 bg-cyan-400/5 px-4 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-400/10"
+            >
+              <Globe size={16} />
+              Live OSM & Nearest
+            </button>
 
             <button
               onClick={handlePreviewAutoAllocate}
@@ -881,6 +1046,7 @@ export default function Resources() {
                         {resource.capacity}
                       </div>
                     </div>
+
 
               {/* UTILIZATION */}
 
@@ -1140,6 +1306,23 @@ export default function Resources() {
                 </button>
               </div>
 
+              <section className="resource-inventory-editor">
+                <ResourceCapabilityFields capabilities={selectedResource.capabilities || []} onCapabilitiesChange={(capabilities) => setSelectedResource({ ...selectedResource, capabilities })} inventoryUnit={selectedResource.inventory_unit || "unit"} onUnitChange={(inventory_unit) => setSelectedResource({ ...selectedResource, inventory_unit })} verified={selectedResource.availability_verified} onVerifiedChange={(availability_verified) => setSelectedResource({ ...selectedResource, availability_verified })} />
+                <div className="resource-inventory-controls"><label>Recorded quantity<input type="number" min="0" step="1" value={selectedResource.quantity} onChange={(event) => setSelectedResource({ ...selectedResource, quantity: event.target.value })} /></label><label>Operational status<select value={selectedResource.status} onChange={(event) => setSelectedResource({ ...selectedResource, status: event.target.value })}>{["Available", "Active", "Limited", "Deployed", "En Route", "Unverified", "Unavailable"].map((status) => <option key={status}>{status}</option>)}</select></label></div>
+                <p className="text-xs text-slate-500">Source: {selectedResource.source || "registry"}{selectedResource.verified_at ? ` · Last verified ${new Date(selectedResource.verified_at).toLocaleString()}` : " · Availability has not been verified"}</p>
+                <button type="button" className="operations-btn mt-3" disabled={savingInventory} onClick={async () => {
+                  setSavingInventory(true); setError("");
+                  try {
+                    if (selectedResource.availability_verified && !selectedResource.capabilities?.length) throw new Error("Select at least one confirmed capability.");
+                    const saved = await updateResource(selectedResource.resourceUuid, { quantity: Number(selectedResource.quantity), status: selectedResource.status, capabilities: selectedResource.capabilities || [], inventory_unit: selectedResource.inventory_unit || "unit", availability_verified: Boolean(selectedResource.availability_verified) });
+                    const updated = { ...selectedResource, ...saved, id: saved.resource_code, resourceUuid: saved.id };
+                    setSelectedResource(updated); setResources((previous) => previous.map((resource) => resource.resourceUuid === saved.id ? updated : resource));
+                    window.dispatchEvent(new Event("operations:changed"));
+                  } catch (failure) { setError(failure.message); }
+                  finally { setSavingInventory(false); }
+                }}>{savingInventory ? "Saving inventory…" : "Save inventory and capabilities"}</button>
+              </section>
+
               {/* UTILIZATION */}
 
               <div className="rounded-xl border border-cyan-400/10 bg-[#06131f] p-5">
@@ -1211,7 +1394,7 @@ export default function Resources() {
                       >
                         <option value="">Select incident</option>
 
-                        {incidents.map((incident) => (
+                        {incidents.filter(incident => !incident.is_historical && !['Resolved', 'Closed'].includes(incident.status)).map((incident) => (
                           <option
                             key={incident.dbId}
                             value={incident.dbId}
@@ -1542,7 +1725,7 @@ export default function Resources() {
 
                   <input
                     type="number"
-                    min="1"
+                    min="0"
                     value={newQuantity}
                     onChange={(e) =>
                       setNewQuantity(
@@ -1590,6 +1773,8 @@ export default function Resources() {
               <p className="text-xs text-slate-500">
                 Verified coordinates are required for routing and automated allocation.
               </p>
+              <ResourceCapabilityFields capabilities={newCapabilities} onCapabilitiesChange={setNewCapabilities} inventoryUnit={newInventoryUnit} onUnitChange={setNewInventoryUnit} verified={newAvailabilityVerified} onVerifiedChange={setNewAvailabilityVerified} />
+              {error && <p role="alert" className="operation-error">{error}</p>}
             </div>
 
             {/* FOOTER */}
@@ -1621,20 +1806,20 @@ export default function Resources() {
       ========================= */}
 
       {showAllocateModal && (
-        <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
           <div
             role="dialog"
             aria-modal="true"
             aria-label="Automated Resource Allocation"
             tabIndex={-1}
-            className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] p-6 shadow-[0_0_70px_#22d3ee12]"
+            className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] p-6 shadow-[0_0_70px_#22d3ee12]"
           >
             <div className="mb-4 flex items-start justify-between">
               <div>
                 <div className="mb-1 text-[10px] font-semibold tracking-[0.25em] text-cyan-400">
                   OPTIMAL DISPATCH · HUNGARIAN / OR-TOOLS VRP
                 </div>
-                <h2 className="text-xl font-semibold">Automated Resource Allocation</h2>
+                <h2 className="text-xl font-semibold">Automated Resource Allocation & Dispatch Map</h2>
               </div>
               <button
                 onClick={() => setShowAllocateModal(false)}
@@ -1655,67 +1840,130 @@ export default function Resources() {
                 Computing optimal unit-to-incident assignments...
               </div>
             ) : allocationResult ? (
-              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="rounded-lg border border-white/10 p-3">
-                    <div className="text-[9px] uppercase text-slate-500">Solver</div>
-                    <div className="mt-1 text-xs font-semibold">{allocationResult.solver_used}</div>
-                  </div>
-                  <div className="rounded-lg border border-white/10 p-3">
-                    <div className="text-[9px] uppercase text-slate-500">Total Distance</div>
-                    <div className="mt-1 text-xs font-semibold">
-                      {allocationResult.total_distance_km} km
+              <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto pr-1 lg:grid-cols-2">
+                <div className="space-y-4">
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="rounded-lg border border-white/10 p-3">
+                      <div className="text-[9px] uppercase text-slate-500">Solver</div>
+                      <div className="mt-1 text-xs font-semibold">{allocationResult.solver_used}</div>
+                    </div>
+                    <div className="rounded-lg border border-white/10 p-3">
+                      <div className="text-[9px] uppercase text-slate-500">Total Distance</div>
+                      <div className="mt-1 text-xs font-semibold">
+                        {allocationResult.total_distance_km} km
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-white/10 p-3">
+                      <div className="text-[9px] uppercase text-slate-500">Plan Certainty</div>
+                      <div className="mt-1">
+                        <span
+                          className={
+                            getCertaintyMeta(allocationResult.certainty, allocationResult.confidence)
+                              .badgeClass
+                          }
+                        >
+                          {allocationResult.certainty}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                  <div className="rounded-lg border border-white/10 p-3">
-                    <div className="text-[9px] uppercase text-slate-500">Plan Certainty</div>
-                    <div className="mt-1">
-                      <span
-                        className={
-                          getCertaintyMeta(allocationResult.certainty, allocationResult.confidence)
-                            .badgeClass
-                        }
-                      >
-                        {allocationResult.certainty}
-                      </span>
-                    </div>
+
+                  <div className="space-y-2">
+                    {(allocationResult.assignments || []).map((a, idx) => {
+                      const meta = getCertaintyMeta(a.certainty, a.confidence);
+                      return (
+                        <div
+                          key={`${a.unit_id}-${a.incident_id}-${idx}`}
+                          className={`rounded-xl border border-white/10 p-3 ${meta.cardClass}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="text-sm font-semibold">
+                              {a.unit_name} → {a.incident_title}
+                            </div>
+                            <span className={meta.badgeClass}>{meta.label}</span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap gap-3 text-xs text-slate-500">
+                            <span>Distance: {a.route_distance_km} km</span>
+                            <span>ETA: {a.eta_minutes} min</span>
+                            <span>Stop #{a.stop_order}</span>
+                            <span>Road: {a.road_status}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {(allocationResult.assignments || []).length === 0 && (
+                      <p className="py-6 text-center text-xs text-slate-500">
+                        No available units or active incidents found to allocate.
+                      </p>
+                    )}
+
+                    {(allocationResult.unassigned_incidents || []).length > 0 && (
+                      <div className="rounded-xl border border-amber-400/25 bg-amber-400/5 p-3">
+                        <div className="text-[10px] font-semibold uppercase tracking-wide text-amber-500">
+                          Unassigned Incidents ({allocationResult.unassigned_incidents.length})
+                        </div>
+                        <ul className="mt-1 space-y-1 text-xs text-slate-400">
+                          {allocationResult.unassigned_incidents.map((u) => (
+                            <li key={u.incident_id}>
+                              {u.incident_title} — {u.reason}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  {(allocationResult.assignments || []).map((a, idx) => {
-                    const meta = getCertaintyMeta(a.certainty, a.confidence);
-                    return (
-                      <div
-                        key={`${a.unit_id}-${a.incident_id}-${idx}`}
-                        className={`rounded-xl border border-white/10 p-3 ${meta.cardClass}`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="text-sm font-semibold">
-                            {a.unit_name} → {a.incident_title}
-                          </div>
-                          <span className={meta.badgeClass}>{meta.label}</span>
-                        </div>
-                        <div className="mt-1 flex gap-4 text-xs text-slate-500">
-                          <span>Distance: {a.route_distance_km} km</span>
-                          <span>ETA: {a.eta_minutes} min</span>
-                          <span>Stop #{a.stop_order}</span>
-                          <span>Road: {a.road_status}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {(allocationResult.assignments || []).length === 0 && (
-                    <p className="py-6 text-center text-xs text-slate-500">
-                      No available units or active incidents found to allocate.
-                    </p>
-                  )}
+                <div className="min-h-[340px]">
+                  <OperationalMap
+                    kicker="DISPATCH CORRIDOR MAP"
+                    title={
+                      allocationResult.applied
+                        ? `Dispatched ${allocationResult.assignments?.length || 0} unit(s) (Saved to Map)`
+                        : `Preview: ${allocationResult.assignments?.length || 0} proposed dispatch corridor(s)`
+                    }
+                    incidents={incidents.filter(coordinates)}
+                    resources={resources.filter(coordinates)}
+                    assignments={(allocationResult.assignments || []).map((a) => ({
+                      ...a,
+                      resource_id: a.unit_id,
+                      status: "Assigned",
+                    }))}
+                    routes={(allocationResult.assignments || [])
+                      .filter((a) => Array.isArray(a.route_coordinates) && a.route_coordinates.length > 1)
+                      .map((a, idx) => ({
+                        id: `alloc-route-${idx}`,
+                        name: `${a.unit_name} → ${a.incident_title}`,
+                        roadStatus: a.road_status || "Clear",
+                        distance: `${a.route_distance_km} km`,
+                        certainty: a.certainty,
+                        coordinates: a.route_coordinates,
+                      }))}
+                    focus={
+                      allocationResult.assignments?.[0]?.incident_lat != null &&
+                      allocationResult.assignments?.[0]?.incident_lon != null
+                        ? [
+                            Number(allocationResult.assignments[0].incident_lat),
+                            Number(allocationResult.assignments[0].incident_lon),
+                          ]
+                        : null
+                    }
+                  />
                 </div>
               </div>
             ) : null}
 
-            <div className="mt-5 flex justify-end gap-2 border-t border-white/10 pt-4">
+            <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-white/10 pt-4">
+              <button
+                onClick={() => {
+                  setShowAllocateModal(false);
+                  navigate("/map");
+                }}
+                className="rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-4 py-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-400/20"
+              >
+                Open on Disaster Map
+              </button>
               <button
                 onClick={() => setShowAllocateModal(false)}
                 className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-400"
@@ -1731,6 +1979,272 @@ export default function Resources() {
                   {allocating ? "Applying..." : "Apply & Dispatch"}
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================
+          LIVE OSM & NEAREST RESOURCE MATCHER MODAL
+      ========================= */}
+
+      {showLiveMatcher && (
+        <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Live OSM Resources & Nearest Incident Matcher"
+            tabIndex={-1}
+            className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#071522] p-6"
+          >
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div>
+                <div className="mb-1 text-[10px] font-semibold tracking-[0.25em] text-cyan-400">
+                  LIVE OPENSTREETMAP OVERPASS · INCIDENT-TYPE RESOURCE MATCHER
+                </div>
+                <h2 className="text-xl font-semibold">Live Resources & Nearest Incident Match</h2>
+              </div>
+              <button
+                onClick={() => setShowLiveMatcher(false)}
+                className="text-slate-500 hover:text-slate-200"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {matcherError && (
+              <div className="mb-3 rounded-lg border border-red-400/30 bg-red-500/10 p-3 text-xs text-red-400">
+                {matcherError}
+              </div>
+            )}
+            {matcherNotice && (
+              <div className="mb-3 rounded-lg border border-emerald-400/30 bg-emerald-500/10 p-3 text-xs text-emerald-400">
+                {matcherNotice}
+              </div>
+            )}
+
+            <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-6">
+              <div className="md:col-span-2">
+                <label className="mb-1 block text-[10px] uppercase text-slate-500">Target Incident</label>
+                <select
+                  value={matchIncidentId}
+                  onChange={(e) => handleMatcherIncidentChange(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-slate-700/60 bg-[#06131f] px-3 text-xs outline-none"
+                >
+                  <option value="">Custom Coordinates</option>
+                  {incidents
+                    .filter((i) => i.latitude != null && i.longitude != null)
+                    .map((inc) => (
+                      <option key={inc.id} value={inc.id}>
+                        {inc.incident_code} · {inc.type} · {inc.location}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] uppercase text-slate-500">Incident Type</label>
+                <select
+                  value={matchType}
+                  onChange={(e) => setMatchType(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-slate-700/60 bg-[#06131f] px-3 text-xs outline-none"
+                >
+                  <option value="Flood">Flood</option>
+                  <option value="Fire">Fire</option>
+                  <option value="Cyclone">Cyclone</option>
+                  <option value="Earthquake">Earthquake</option>
+                  <option value="Structural">Structural</option>
+                  <option value="Infrastructure">Infrastructure</option>
+                  <option value="Shelter">Shelter</option>
+                  <option value="Medical">Medical</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] uppercase text-slate-500">Latitude</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={matchLat}
+                  onChange={(e) => {
+                    setMatchIncidentId("");
+                    setMatchLat(e.target.value);
+                  }}
+                  className="h-10 w-full rounded-lg border border-slate-700/60 bg-[#06131f] px-3 text-xs outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] uppercase text-slate-500">Longitude</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={matchLon}
+                  onChange={(e) => {
+                    setMatchIncidentId("");
+                    setMatchLon(e.target.value);
+                  }}
+                  className="h-10 w-full rounded-lg border border-slate-700/60 bg-[#06131f] px-3 text-xs outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] uppercase text-slate-500">Radius</label>
+                <select
+                  value={matchRadius}
+                  onChange={(e) => setMatchRadius(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-slate-700/60 bg-[#06131f] px-3 text-xs outline-none"
+                >
+                  <option value="3000">3 km</option>
+                  <option value="5000">5 km</option>
+                  <option value="10000">10 km</option>
+                  <option value="15000">15 km</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="mb-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={matcherLoading}
+                onClick={() => handleRunLiveMatch(false)}
+                className="flex items-center gap-2 rounded-lg bg-cyan-400 px-4 py-2 text-xs font-semibold text-[#021018] hover:bg-cyan-300 disabled:opacity-50"
+              >
+                <Navigation size={14} />
+                {matcherLoading ? "Matching..." : "Match Nearest & Fetch Live OSM"}
+              </button>
+              <button
+                type="button"
+                disabled={matcherLoading || !(matcherResult?.live_osm_matches?.length)}
+                onClick={() => handleImportLiveItems((matcherResult?.live_osm_matches || []).slice(0, 3))}
+                className="flex items-center gap-2 rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-4 py-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-400/20 disabled:opacity-40"
+              >
+                <Plus size={14} />
+                Import top 3 facility records
+              </button>
+            </div>
+
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto pr-1 lg:grid-cols-2">
+              <div className="space-y-4">
+                <div>
+                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                    Nearest Registry Resources ({matcherResult?.registry_matches?.length || 0})
+                  </h3>
+                  <div className="space-y-2">
+                    {(matcherResult?.registry_matches || []).map((u) => (
+                      <div
+                        key={u.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-white/10 p-3"
+                      >
+                        <div>
+                          <div className="text-xs font-semibold">
+                            {u.resource_code} · {u.name}{" "}
+                            <span className="text-cyan-400">({u.distance_km} km)</span>
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-500">
+                            {u.match_reason} · {u.available_quantity} free
+                          </div>
+                        </div>
+                        {matchIncidentId && (
+                          <button
+                            type="button"
+                            disabled={matcherLoading}
+                            onClick={() => handleAssignMatchedUnit(u)}
+                            className="shrink-0 rounded-lg bg-cyan-400 px-3 py-1.5 text-xs font-semibold text-[#021018] hover:bg-cyan-300 disabled:opacity-50"
+                          >
+                            Assign
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {!(matcherResult?.registry_matches?.length) && (
+                      <p className="text-xs text-slate-500">No available registry units within matched list.</p>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                    OpenStreetMap facility directory ({matcherResult?.live_osm_matches?.length || 0})
+                  </h3>
+                  <div className="space-y-2">
+                    {(matcherResult?.live_osm_matches || []).map((osm) => (
+                      <div
+                        key={osm.osm_id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-cyan-400/25 p-3"
+                      >
+                        <div>
+                          <div className="text-xs font-semibold">
+                            {osm.name}{" "}
+                            <span className="text-cyan-400">({osm.distance_km} km)</span>
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-500">
+                            {osm.type} ({osm.category}) · {osm.match_reason}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={matcherLoading}
+                          onClick={() => handleImportLiveItems([osm])}
+                          className="shrink-0 rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-3 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-cyan-400/20 disabled:opacity-50"
+                        >
+                          Import
+                        </button>
+                      </div>
+                    ))}
+                    {matcherResult?.live_error && (
+                      <p className="text-xs text-red-400">{matcherResult.live_error}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="min-h-[340px]">
+                <OperationalMap
+                  kicker="FACILITY DISCOVERY MAP"
+                  title={
+                    matcherResult?.nearest_match
+                      ? `Nearest: ${matcherResult.nearest_match.name} (${matcherResult.nearest_match.distance_km} km)`
+                      : "Target & nearby resources"
+                  }
+                  incidents={
+                    matchPoint
+                      ? [
+                          {
+                            id: matchIncidentId || "target",
+                            title:
+                              incidents.find((i) => String(i.id) === String(matchIncidentId))?.title ||
+                              `${matchType} Target`,
+                            location: `${Number(matchLat).toFixed(4)}, ${Number(matchLon).toFixed(4)}`,
+                            severity: incidents.find((incident) => String(incident.id) === String(matchIncidentId))?.severity || "Unknown",
+                            status: incidents.find((incident) => String(incident.id) === String(matchIncidentId))?.status || "Target",
+                            latitude: Number(matchLat),
+                            longitude: Number(matchLon),
+                          },
+                        ]
+                      : incidents
+                  }
+                  resources={resources.filter(coordinates)}
+                  liveResources={matcherResult?.live_osm_matches || []}
+                  matchLinks={
+                    matchPoint
+                      ? [
+                          ...(matcherResult?.registry_matches || []).slice(0, 2),
+                          ...(matcherResult?.live_osm_matches || []).slice(0, 2),
+                        ]
+                          .filter(coordinates)
+                          .map((r) => ({
+                            positions: [
+                              [Number(matchLat), Number(matchLon)],
+                              coordinates(r),
+                            ],
+                            label: `Proximity link, not a road route: ${r.name} · ${r.distance_km} km (${r.match_reason})`,
+                          }))
+                      : []
+                  }
+                  focus={
+                    matchPoint
+                      ? [Number(matchLat), Number(matchLon)]
+                      : null
+                  }
+                />
+              </div>
             </div>
           </div>
         </div>

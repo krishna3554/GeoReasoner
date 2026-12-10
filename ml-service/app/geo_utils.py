@@ -2,11 +2,11 @@
 
 import logging
 import math
-import os
 from typing import Any, Dict, List, Tuple
 
 from PIL import Image
 import osmnx as ox
+from app.overpass import bounded_overpass, endpoints_for_point, serialized_osmnx
 from shapely.geometry import Polygon, box, mapping
 
 logger = logging.getLogger(__name__)
@@ -75,6 +75,7 @@ def generate_grid_cells(
     return cells, actual_cell_m
 
 
+@serialized_osmnx
 def fetch_aoi_features(
     bounds: Bounds,
     min_footprints: int = 5,
@@ -90,13 +91,7 @@ def fetch_aoi_features(
     footprints: List[Dict[str, Any]] = []
     osm_error: str | None = None
 
-    endpoints = []
-    custom_url = os.getenv("OVERPASS_URL")
-    if custom_url:
-        endpoints.append(custom_url)
-    for ep in ("https://ovp.dresel.systems/api-as", "https://overpass-api.de/api"):
-        if ep not in endpoints:
-            endpoints.append(ep)
+    endpoints = endpoints_for_point((min_lat + max_lat) / 2, (min_lon + max_lon) / 2)
 
     prev_url = getattr(ox.settings, "overpass_url", "https://overpass-api.de/api")
     try:
@@ -106,8 +101,8 @@ def fetch_aoi_features(
         gdf = None
         for ep in endpoints:
             try:
-                ox.settings.overpass_url = ep
-                gdf = ox.features_from_bbox(bbox=bounds, tags={"building": True})
+                with bounded_overpass(ep, timeout=8):
+                    gdf = ox.features_from_bbox(bbox=bounds, tags={"building": True})
                 osm_error = None
                 break
             except Exception as exc:

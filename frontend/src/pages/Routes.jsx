@@ -18,16 +18,9 @@ import { deleteRoute, getRoutes, planRoute as planRouteApi } from "../api/routes
 import { getIncidents } from "../api/incidents";
 import { getCertaintyMeta } from "../utils/certainty";
 import useEscapeKey from "../hooks/useEscapeKey";
+import Glass from "../components/SurfaceCard";
 
-function Glass({ children, className = "" }) {
-  return (
-    <div
-      className={`border border-cyan-400/15 bg-[#071522]/80 backdrop-blur-xl ${className}`}
-    >
-      {children}
-    </div>
-  );
-}
+
 
 function priorityStyle(priority) {
   switch (priority) {

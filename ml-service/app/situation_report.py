@@ -17,12 +17,15 @@ _SERVICE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3.5-lightning:free"
 
 SYSTEM_PROMPT = """You are generating a situation report for emergency responders coordinating a
-disaster response in India. You will be given structured data about building damage
+disaster response in India or the United States, following the supplied jurisdiction. You will be given structured data about building damage
 assessment, route accessibility, and rescue-resource allocation for one incident area.
 
 Rules:
 - Base every claim ONLY on the structured data provided. Do not invent casualty
-  figures, locations, or details not present in the input.
+  figures, locations, or details not present in the input. When `population_impact` or
+  `estimated_population_exposed` is provided in `damage_summary`, include that figure
+  and explicitly note whether it is a modeled residential baseline (e.g., WorldPop 100 m)
+  versus reported_affected_people from a field report. Exposure is never a casualty count.
 - Distinguish clearly between "confirmed", "likely", and "unknown" certainty levels
   when describing damage or route status — never state an "unknown" or "likely" item
   as if it were confirmed fact.
@@ -144,22 +147,22 @@ def call_llm(prompt: str, system_prompt: str = SYSTEM_PROMPT) -> str:
                 body.pop("response_format", None)
                 resp = httpx.post(url, headers=headers, json=body, timeout=45.0)
         except httpx.HTTPError as exc:
-            raise HTTPException(status_code=502, detail=f"LLM HTTP request failed: {exc}") from exc
+            raise HTTPException(status_code=502, detail="LLM provider request failed or timed out.") from exc
 
         if resp.status_code >= 400:
             label = "OpenRouter" if is_openrouter else "OpenAI"
             raise HTTPException(
                 status_code=502,
-                detail=f"{label} API error ({resp.status_code}): {resp.text}",
+                detail=f"{label} API error ({resp.status_code}). Check server-side provider configuration, access, quota and rate limits.",
             )
 
-        data = resp.json()
         try:
+            data = resp.json()
             return str(data["choices"][0]["message"]["content"])
-        except (KeyError, IndexError, TypeError) as exc:
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise HTTPException(
                 status_code=502,
-                detail={"message": "Unexpected LLM response structure", "raw_text": resp.text},
+                detail="Unexpected LLM provider response structure.",
             ) from exc
 
     # Anthropic branch
@@ -184,15 +187,18 @@ def call_llm(prompt: str, system_prompt: str = SYSTEM_PROMPT) -> str:
     try:
         resp = httpx.post(url, headers=headers, json=body, timeout=45.0)
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"LLM HTTP request failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail="LLM provider request failed or timed out.") from exc
 
     if resp.status_code >= 400:
         raise HTTPException(
             status_code=502,
-            detail=f"Anthropic API error ({resp.status_code}): {resp.text}",
+            detail=f"Anthropic API error ({resp.status_code}). Check server-side provider configuration, access, quota and rate limits.",
         )
 
-    data = resp.json()
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="Unexpected LLM provider response structure.") from exc
     blocks = data.get("content") or []
     text_parts = [
         b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text"
@@ -201,7 +207,7 @@ def call_llm(prompt: str, system_prompt: str = SYSTEM_PROMPT) -> str:
     if not content:
         raise HTTPException(
             status_code=502,
-            detail={"message": "Empty Anthropic response", "raw_text": resp.text},
+            detail="Empty Anthropic response.",
         )
     return content
 
@@ -242,16 +248,35 @@ def generate_situation_report(request_data: SituationReportRequest) -> Situation
         class_text = ", ".join(f"{key}: {value}" for key, value in by_class.items()) or "no recorded classifications"
         image_prediction = summary.get("image_pair_prediction") or {}
         image_note = (f" Whole-image model classification: {image_prediction.get('damage_class')}; no localized damage footprint is available." if image_prediction else "")
+        pop_info = summary.get("population_impact") or summary.get("population_estimate") or {}
+        pop_count = pop_info.get("estimated_population_exposed", pop_info.get("estimated_population"))
+        if pop_count is None:
+            pop_count = pop_info.get("estimated_population_affected")  # legacy modeled exposure
+        reported_count = pop_info.get("reported_affected_people")
+        pop_note = (
+            f" Estimated residential exposure: ~{int(pop_count):,} people ({pop_info.get('source') or pop_info.get('data_source') or 'baseline estimate'})."
+            if pop_count is not None
+            else ""
+        )
+        if reported_count is not None:
+            pop_note += f" Reported affected people: {int(reported_count):,} (field report, subject to verification)."
         return SituationReportResponse(
             situation_summary=(f"Recorded assessment for {request_data.incident_id}: {count} assessed features ({class_text}). "
-                               f"{len(request_data.route_status)} saved route plans and {len(request_data.allocation)} recorded resource assignments. "
+                               f"{len(request_data.route_status)} saved route plans and {len(request_data.allocation)} recorded resource assignments.{pop_note} "
                                "These counts describe saved records, not live disaster conditions." + image_note),
             recommended_actions=[{
                 "priority": 1,
                 "action": "Review assessment coverage and verify current conditions with incident command before dispatch.",
-                "rationale": "Image classifications and planned routes do not establish current road access, occupancy or casualty counts."
+                "rationale": "Image classifications and planned routes do not establish current road access or live occupancy."
             }],
-            confidence_caveats="Template-generated from the supplied structured records; no LLM used because one is not configured. Missing records are not evidence of no damage. Model confidence is not field confirmation; imagery and route timestamps must be checked. Population and casualty counts are not inferred.",
+            confidence_caveats=(
+                "Template-generated from the supplied structured records; no LLM used because one is not configured. Missing records are not evidence of no damage. "
+                + (
+                    f"Population exposure (~{int(pop_count):,}) is a {pop_info.get('source') or pop_info.get('data_source') or 'WorldPop 100 m'} modeled residential baseline, not real-time headcount or casualty count."
+                    if pop_count is not None
+                    else "Population and casualty counts are not inferred where missing."
+                )
+            ),
         )
     try:
         return _parse_and_validate(raw_first)

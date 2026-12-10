@@ -104,3 +104,19 @@ export const uploadIncidentImage = async (imageFile) => {
 
   return data;
 };
+
+export const estimatePopulation = async (payload) => {
+  const response = await authFetch(`${API_BASE_URL}/ml/population-estimate`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to estimate population");
+  }
+
+  return data;
+};

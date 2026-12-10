@@ -11,9 +11,10 @@ import {
   Truck,
 } from "lucide-react";
 import OperationalMap from "../components/OperationalMap";
+import FeedFreshness from "../components/FeedFreshness";
 import useOperations from "../hooks/useOperations";
 import { coordinates } from "../utils/coordinates";
-import { getCertaintyMeta } from "../utils/certainty";
+import { getModelConfidenceMeta } from "../utils/certainty";
 import "../components/operations.css";
 
 function severityColor(sev) {
@@ -66,6 +67,11 @@ export default function Dashboard() {
     (r) => ["Deployed", "En Route"].includes(r.status)
   ).length;
 
+  const totalReportedAffected = data.incidents.reduce(
+    (sum, i) => sum + (i.affected_people_source === "reported" && i.affected_people != null ? Number(i.affected_people) : 0),
+    0
+  );
+
   const certaintyStats = useMemo(() => {
     let confirmed = 0;
     let likely = 0;
@@ -102,7 +108,7 @@ export default function Dashboard() {
   }, [data.analyses]);
 
   const selectedCert = selectedIncident
-    ? getCertaintyMeta(
+    ? getModelConfidenceMeta(
         selectedIncident.confidence == null
           ? "unknown"
           : Number(selectedIncident.confidence) >= 75
@@ -152,15 +158,15 @@ export default function Dashboard() {
           <div>
             <p className="eyebrow">
               <span className="live-dot" />
-              INDIA / REGIONAL RESPONSE CELL
+              INDIA + UNITED STATES / RESPONSE WORKSPACE
             </p>
             <h1>Situation overview</h1>
             <p className="lede">
-              Live database telemetry across recorded incidents, bi-temporal assessments, road plans, and response units.
+              Saved incidents, assessments, routes, and response units. Operational records refresh every 30 seconds.
             </p>
           </div>
-          <Link className="outline-button" style={{ textDecoration: "none" }} to="/reports">
-            Situation reports →
+          <Link className="outline-button" style={{ textDecoration: "none" }} to="/assistant">
+            Response Assistant →
           </Link>
         </section>
 
@@ -170,6 +176,7 @@ export default function Dashboard() {
           </div>
         )}
 
+        <FeedFreshness feeds={data.feedStatus} />
         <section className="metric-grid">
           <article className="metric-card">
             <div className="metric-icon metric-action">
@@ -178,7 +185,10 @@ export default function Dashboard() {
             <div>
               <p>Active incidents</p>
               <strong>{data.loading ? "—" : activeIncidents}</strong>
-              <small>{data.incidents.length} total recorded</small>
+              <small>
+                {data.incidents.length} total
+                {totalReportedAffected > 0 ? ` · ${totalReportedAffected.toLocaleString()} reported affected across records` : ""}
+              </small>
             </div>
           </article>
 
@@ -218,7 +228,7 @@ export default function Dashboard() {
           <article className="confidence-summary">
             <div className="summary-top">
               <ShieldCheck size={17} />
-              <span>Assessment confidence</span>
+              <span>Model confidence</span>
               <strong>
                 {data.loading
                   ? "—"
@@ -231,9 +241,9 @@ export default function Dashboard() {
               <span style={{ width: `${certaintyStats.barPct}%` }} />
             </div>
             <div className="summary-foot">
-              <span>{certaintyStats.confirmed} confirmed</span>
-              <span>{certaintyStats.likely} likely</span>
-              <span>{certaintyStats.unknown} unknown</span>
+              <span>{certaintyStats.confirmed} high</span>
+              <span>{certaintyStats.likely} medium</span>
+              <span>{certaintyStats.unknown} low / unknown</span>
             </div>
           </article>
         </section>
@@ -242,7 +252,7 @@ export default function Dashboard() {
           <OperationalMap
             {...data}
             incidents={filteredIncidents}
-            focus={selectedIncident ? coordinates(selectedIncident) : null}
+            focus={selectedId !== null && selectedIncident ? coordinates(selectedIncident) : null}
             onSelectIncident={(inc) => setSelectedId(inc.id)}
           />
 
@@ -251,7 +261,7 @@ export default function Dashboard() {
               <>
                 <div className="context-heading">
                   <div>
-                    <p className="panel-kicker">SELECTED INCIDENT · {selectedIncident.incident_code}</p>
+                    <p className="panel-kicker">{selectedIncident.is_historical ? 'HISTORICAL CASE' : 'SELECTED INCIDENT'} · {selectedIncident.incident_code}</p>
                     <h2>{selectedIncident.title || selectedIncident.incident_code}</h2>
                   </div>
                 </div>
@@ -279,10 +289,10 @@ export default function Dashboard() {
                 </div>
 
                 <div className="incident-time">
-                  <span>Recorded</span>
+                  <span>{selectedIncident.is_historical ? 'Event date' : 'Recorded'}</span>
                   <span className="mono">
-                    {selectedIncident.created_at
-                      ? new Date(selectedIncident.created_at).toLocaleString()
+                    {(selectedIncident.occurred_at || selectedIncident.created_at)
+                      ? new Date(selectedIncident.occurred_at || selectedIncident.created_at).toLocaleString()
                       : "Unknown"}
                   </span>
                 </div>
@@ -308,20 +318,29 @@ export default function Dashboard() {
                         : "Unlocated"}
                     </strong>
                   </div>
+                  <div>
+                    <span>Reported people affected</span>
+                    <strong>
+                      {selectedIncident.affected_people != null
+                        ? `${Number(selectedIncident.affected_people).toLocaleString()} people`
+                        : "Unknown"}
+                    </strong>
+                  </div>
+                  <div><span>Population exposure baseline</span><strong>{selectedIncident.exposed_population == null ? "Unestimated" : `~${Number(selectedIncident.exposed_population).toLocaleString()} residents`}</strong></div>
                 </div>
 
                 <div className="recommendation">
                   <div className="recommendation-label">RECOMMENDED NEXT STEP</div>
                   <p>
-                    {selectedIncident.ai_recommendation ||
+                    {selectedIncident.is_historical ? 'Review the original reports and historical imagery. Archived deployments are not current dispatch inventory.' : selectedIncident.ai_recommendation ||
                       "Run pre/post imagery assessment or verify road access before dispatch."}
                   </p>
                   <Link
-                    to="/damage-analysis"
+                    to={`/${selectedIncident.is_historical ? 'reports' : 'assistant'}?incident=${encodeURIComponent(selectedIncident.id)}`}
                     className="action-button"
                     style={{ textDecoration: "none" }}
                   >
-                    Open Damage Analysis →
+                    {selectedIncident.is_historical ? 'Open historical evidence →' : 'Assess incident with AI →'}
                   </Link>
                 </div>
               </>

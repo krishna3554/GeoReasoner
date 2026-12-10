@@ -97,5 +97,8 @@ class DamageModelRunner:
             "damage_class": damage_class,
             "confidence": confidence,
             "certainty": certainty,
+            "confidence_tier": "high" if confidence >= .75 else "medium" if confidence >= .45 else "low",
+            "verification_status": "unverified",
+            "assessment_source": "image_model",
             "class_probabilities": class_probabilities,
         }

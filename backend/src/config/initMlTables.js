@@ -1,9 +1,13 @@
 const pool = require("./database");
+const { runMigrations } = require("./migrations");
+const { bootstrapCore } = require("./bootstrapCore");
 
 let initialized = false;
+let initializationPromise = null;
 
-async function ensureMlTables() {
+async function initializeMlTables() {
   if (initialized) return;
+  await bootstrapCore(pool);
   await pool.query("ALTER TABLE resources ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION, ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION");
 
 
@@ -117,7 +121,19 @@ async function ensureMlTables() {
 
   await pool.query("ALTER TABLE damage_analyses ALTER COLUMN affected_people DROP NOT NULL, ALTER COLUMN affected_people DROP DEFAULT");
   await pool.query("ALTER TABLE incidents ALTER COLUMN affected_people DROP NOT NULL, ALTER COLUMN affected_people DROP DEFAULT");
+  await runMigrations(pool);
   initialized = true;
+}
+
+function ensureMlTables() {
+  if (initialized) return Promise.resolve();
+  if (!initializationPromise) {
+    initializationPromise = initializeMlTables().catch((error) => {
+      initializationPromise = null;
+      throw error;
+    });
+  }
+  return initializationPromise;
 }
 
 module.exports = { ensureMlTables };

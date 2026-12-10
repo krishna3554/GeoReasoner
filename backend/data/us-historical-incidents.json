@@ -1,0 +1,61 @@
+[
+  {
+    "source_id": "us-arkansas-river-flood-2019",
+    "title": "Arkansas River flooding — 2019",
+    "type": "Flood",
+    "occurred_at": "2019-05-21T00:00:00Z",
+    "location": "Arkansas River, Arkansas · mapped xBD sample near Little Rock",
+    "description": "Historical river-flood case. NWS records major flooding in late May and June 2019, including a 29.71-foot crest at Little Rock on June 5. The map pin locates the satellite sample, not the full flood extent.",
+    "source_reports": [
+      { "agency": "National Weather Service Little Rock", "title": "2019 Arkansas weather and climate review", "url": "https://www.weather.gov/lzk/cli2019atxt.htm", "published_at": "2020-01-02", "scope": "Statewide review; Arkansas River flood section" },
+      { "agency": "Arkansas National Guard", "title": "Flood response recap — June 1, 2019", "url": "https://arkansas.nationalguard.mil/Public-Affairs-Office/Press_Room/Article/2140940/arkansas-national-guard-flood-response-recap-recap-of-forces-equipment-mobilize/", "published_at": "2019-06-01", "scope": "Regional deployment recap; not tile-level inventory" }
+    ],
+    "report_facts": [
+      { "label": "Little Rock river crest", "value": 29.71, "unit": "feet", "as_of": "2019-06-05", "scope": "Little Rock gauge; not water depth in the satellite tile", "source_url": "https://www.weather.gov/lzk/cli2019atxt.htm" }
+    ],
+    "imagery": { "tile": "midwest-flooding_00000000", "hazard_type": "flood", "metadata_base": "https://raw.githubusercontent.com/DarkNem4377/DisasterIQ/main/data/demo/labels/" },
+    "deployments": [
+      { "source_id": "ar-2019-0601-evacuation-team", "organization": "Arkansas National Guard", "resource_name": "Multi-functional flood support team", "quantity": 1, "unit": "team", "personnel": 15, "deployed_on": "2019-06-01", "location": "Counties along the Arkansas River", "mission": "High-water evacuation support; the reported team included three vehicles." },
+      { "source_id": "ar-2019-0531-atkins-aviation", "organization": "Arkansas National Guard", "resource_name": "UH-60L Black Hawk", "quantity": 2, "unit": "helicopters", "personnel": 10, "deployed_on": "2019-05-31", "location": "Atkins levee, Arkansas", "mission": "Sandbag sling-load support at the Atkins levee; not a deployment to the mapped image tile." }
+    ]
+  },
+  {
+    "source_id": "us-tubbs-fire-2017",
+    "title": "Tubbs Fire — Napa and Sonoma, 2017",
+    "type": "Fire",
+    "occurred_at": "2017-10-09T04:45:00Z",
+    "location": "Napa and Sonoma counties, California · mapped Santa Rosa xBD sample",
+    "description": "Historical wildfire case. CAL FIRE's incident archive lists the Tubbs Fire as fully contained, with 36,807 acres burned. The linked satellite tile is a small sample; official fire-wide losses are not model predictions for that tile.",
+    "source_reports": [
+      { "agency": "CAL FIRE", "title": "Tubbs Fire (Central LNU Complex) incident archive", "url": "https://www.fire.ca.gov/incidents/2017/10/8/tubbs-fire-central-lnu-complex", "published_at": "2019-10-25", "scope": "Fire-wide cumulative impact; archive last-updated date" }
+    ],
+    "report_facts": [
+      { "label": "Area burned", "value": 36807, "unit": "acres", "scope": "Entire Tubbs Fire", "source_url": "https://www.fire.ca.gov/incidents/2017/10/8/tubbs-fire-central-lnu-complex" },
+      { "label": "Structures destroyed", "value": 5636, "unit": "structures", "scope": "Entire Tubbs Fire, residential/commercial/other", "source_url": "https://www.fire.ca.gov/incidents/2017/10/8/tubbs-fire-central-lnu-complex" },
+      { "label": "Structures damaged", "value": 317, "unit": "structures", "scope": "Entire Tubbs Fire, residential/commercial/other", "source_url": "https://www.fire.ca.gov/incidents/2017/10/8/tubbs-fire-central-lnu-complex" },
+      { "label": "Confirmed civilian fatalities", "value": 22, "unit": "people", "scope": "Entire Tubbs Fire; not the affected-population total", "source_url": "https://www.fire.ca.gov/incidents/2017/10/8/tubbs-fire-central-lnu-complex" }
+    ],
+    "imagery": { "tile": "santa-rosa-wildfire_00000007", "hazard_type": "fire", "metadata_base": "https://huggingface.co/datasets/aryananand/xBD/resolve/main/train/labels/" },
+    "deployments": []
+  },
+  {
+    "source_id": "us-hurricane-michael-2018",
+    "title": "Hurricane Michael — Florida Panhandle, 2018",
+    "type": "Cyclone",
+    "occurred_at": "2018-10-10T00:00:00Z",
+    "location": "Florida Panhandle · mapped Hurricane Michael xBD sample",
+    "description": "Historical hurricane-response case. The U.S. Army documents New York National Guard aviation and rescue-support missions in the Florida Panhandle during October 2018. Regional deployments below are not assumed to have served the exact satellite tile.",
+    "source_reports": [
+      { "agency": "U.S. Army / New York National Guard", "title": "NY National Guard deploys Soldiers, helicopters in Hurricane Michael response mission", "url": "https://www.army.mil/article/212803/ny_national_guard_deploys_soldiers_helicopters_in_hurricane_michael_response_mission", "published_at": "2018-10-23", "scope": "New York National Guard contribution; not all agencies' response" }
+    ],
+    "report_facts": [
+      { "label": "Cargo transported by CH-47 support", "value": 31240, "unit": "pounds", "scope": "Reported New York CH-47 missions; not tile-level delivery", "source_url": "https://www.army.mil/article/212803/ny_national_guard_deploys_soldiers_helicopters_in_hurricane_michael_response_mission" }
+    ],
+    "imagery": { "tile": "hurricane-michael_00000018", "hazard_type": "wind", "metadata_base": "https://huggingface.co/datasets/ziruihan/xbd_test/resolve/main/test/labels/" },
+    "deployments": [
+      { "source_id": "michael-2018-ch47", "organization": "New York Army National Guard", "resource_name": "CH-47 Chinook", "quantity": 2, "unit": "helicopters", "personnel": 11, "deployed_on": "2018-10-11", "location": "Tallahassee-based regional response, Florida", "mission": "Transport of rescue teams and supplies; arrived October 12, returned home October 17." },
+      { "source_id": "michael-2018-uh60", "organization": "New York Army National Guard", "resource_name": "UH-60 Black Hawk", "quantity": 2, "unit": "helicopters", "personnel": 14, "deployed_on": "2018-10-12", "location": "Tallahassee-based regional response, Florida", "mission": "Personnel and communications transport; arrived October 13, returned home by October 18." },
+      { "source_id": "michael-2018-wakulla-sar", "organization": "Search-and-rescue team transported by New York Army National Guard", "resource_name": "Search-and-rescue insertion", "quantity": 1, "unit": "team", "personnel": 12, "deployed_on": "2018-10-12", "location": "Wakulla County, Florida", "mission": "Team and all-terrain vehicles airlifted into the area and recovered after the rescue mission. Team agency not specified in the source." }
+    ]
+  }
+]

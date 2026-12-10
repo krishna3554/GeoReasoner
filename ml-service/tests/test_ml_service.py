@@ -330,6 +330,21 @@ def test_situation_report_uses_grounded_template_without_api_key(monkeypatch):
             assert "Template-generated" in res.json()["confidence_caveats"]
             assert "42" in res.json()["situation_summary"]
 
+            payload_with_pop = {
+                **_SAMPLE_SITREP_PAYLOAD,
+                "damage_summary": {
+                    **_SAMPLE_SITREP_PAYLOAD["damage_summary"],
+                    "population_impact": {
+                        "estimated_population_affected": 4853,
+                        "source": "WorldPop Global2 R2025A, 100 m",
+                    },
+                },
+            }
+            res_pop = client.post("/situation-report", json=payload_with_pop)
+            assert res_pop.status_code == 200
+            assert "4,853" in res_pop.json()["situation_summary"]
+            assert "WorldPop" in res_pop.json()["confidence_caveats"]
+
 
 def test_situation_report_openrouter_nemotron(monkeypatch):
     import json
@@ -578,3 +593,130 @@ def test_real_chroma_retrieval_against_ingested_ndma_corpus():
     assert all("Flood" in item.source for item in excerpts)
     assert excerpts[0].relevance_score >= 0.30
     assert excerpts[0].page >= 1
+
+
+def test_live_resources_ranks_by_incident_type_and_distance():
+    mock_overpass = {
+        "elements": [
+            {
+                "type": "node",
+                "id": 101,
+                "lat": 19.0720,
+                "lon": 72.8780,
+                "tags": {"amenity": "fire_station", "name": "Kurla Fire Station"},
+            },
+            {
+                "type": "way",
+                "id": 202,
+                "center": {"lat": 19.0750, "lon": 72.8800},
+                "tags": {"amenity": "shelter", "name": "BMC Flood Relief Shelter"},
+            },
+            {
+                "type": "node",
+                "id": 303,
+                "lat": 19.0900,
+                "lon": 72.8900,
+                "tags": {"amenity": "police", "name": "Kurla Police Chowky"},
+            },
+        ]
+    }
+
+    with patch("app.live_resources._fetch_overpass_json", return_value=(mock_overpass, "https://overpass-api.de/api/interpreter")):
+        with TestClient(app) as client:
+            flood_res = client.post(
+                "/live-resources",
+                json={"latitude": 19.0710, "longitude": 72.8775, "incident_type": "Flood", "radius_m": 5000},
+            )
+            assert flood_res.status_code == 200
+            flood_body = flood_res.json()
+            assert flood_body["incident_type"] == "Flood"
+            assert flood_body["nearest_match"]["name"] == "BMC Flood Relief Shelter"
+            assert flood_body["nearest_match"]["incident_type_match"] is True
+
+            fire_res = client.post(
+                "/live-resources",
+                json={"latitude": 19.0710, "longitude": 72.8775, "incident_type": "Fire", "radius_m": 5000},
+            )
+            assert fire_res.status_code == 200
+            fire_body = fire_res.json()
+            assert fire_body["incident_type"] == "Fire"
+            assert fire_body["nearest_match"]["name"] == "Kurla Fire Station"
+
+
+def test_live_resources_returns_503_when_overpass_unreachable():
+    from fastapi import HTTPException
+
+    with patch(
+        "app.live_resources._fetch_overpass_json",
+        side_effect=HTTPException(status_code=503, detail="Overpass unreachable"),
+    ):
+        with TestClient(app) as client:
+            res = client.post(
+                "/live-resources",
+                json={"latitude": 19.0710, "longitude": 72.8775, "incident_type": "Flood"},
+            )
+            assert res.status_code == 503
+
+
+def test_allocate_multiregion_keeps_city_clusters_isolated():
+    mumbai_graph = _make_sample_road_graph()
+
+    with patch("app.allocate.get_road_graph", return_value=mumbai_graph):
+        result = solve_allocation(
+            units=[
+                {"id": "u-mum", "name": "Mumbai Rescue", "latitude": 19.0700, "longitude": 72.8700, "capacity": 2},
+            ],
+            incidents=[
+                {"id": "inc-mum", "title": "Mumbai Flood", "latitude": 19.0700, "longitude": 72.8740, "severity": "HIGH", "demand": 1},
+                {"id": "inc-chn", "title": "Chennai Flood", "latitude": 12.9785, "longitude": 80.2205, "severity": "HIGH", "demand": 1},
+            ],
+        )
+
+    assert len(result["assignments"]) == 1
+    assert result["assignments"][0]["incident_id"] == "inc-mum"
+    assert result["assignments"][0]["unit_lat"] == pytest.approx(19.07)
+    assert result["assignments"][0]["incident_lat"] == pytest.approx(19.07)
+    assert len(result["assignments"][0]["route_coordinates"]) >= 2
+    assert any(u["incident_id"] == "inc-chn" for u in result["unassigned_incidents"])
+
+
+def test_population_estimate_worldpop_and_503_guardrail():
+    from unittest.mock import MagicMock
+
+    mock_worldpop = {
+        "total_population": 4853.09,
+        "area_km2": 0.233,
+        "population_density": 20828.47,
+        "data_year": 2026,
+        "data_source": "WorldPop Global2 R2025A, 100 m",
+        "processing_time_ms": 21,
+        "task_id": "test-task",
+    }
+
+    with patch("app.population.httpx.Client") as mock_client_cls:
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = mock_worldpop
+        mock_resp.raise_for_status.return_value = None
+        mock_client = MagicMock()
+        mock_client.post.return_value = mock_resp
+        mock_client_cls.return_value.__enter__.return_value = mock_client
+
+        with TestClient(app) as client:
+            res = client.post(
+                "/population-estimate",
+                json={"latitude": 19.0710, "longitude": 72.8775, "radius_m": 500, "year": 2026},
+            )
+            assert res.status_code == 200
+            body = res.json()
+            assert body["estimated_population"] == 4853
+            assert body["area_km2"] == pytest.approx(0.233)
+            assert body["data_year"] == 2026
+            assert body["estimation_type"] == "residential_baseline_estimate"
+
+    with patch("app.population.httpx.Client", side_effect=RuntimeError("WorldPop offline")):
+        with TestClient(app) as client:
+            res_fail = client.post(
+                "/population-estimate",
+                json={"latitude": 19.0710, "longitude": 72.8775, "radius_m": 500},
+            )
+            assert res_fail.status_code == 503

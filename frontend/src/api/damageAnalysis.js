@@ -38,3 +38,18 @@ export const getRescuePlan = async (payload) => {
   }
   return data;
 };
+
+export const estimateAnalysisPopulation = async (analysisId) => {
+  const response = await authFetch(
+    `${API_BASE_URL}/damage-analysis/${analysisId}/estimate-population`,
+    {
+      method: "POST",
+      headers: getAuthHeaders(),
+    }
+  );
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to estimate population for damage analysis");
+  }
+  return data;
+};

@@ -5,7 +5,10 @@
   "main": "index.js",
   "scripts": {
     "start": "node src/server.js",
-    "test:integration": "node tests/operations.integration.js"
+    "admin:create": "node scripts/create-admin.js",
+    "incidents:import-us": "node scripts/import-us-incidents.js",
+    "test": "node --test tests/*.test.js",
+    "test:integration": "node tests/operations.integration.js && node tests/response-assistant.integration.js && node tests/response-workflow.integration.js && node tests/bootstrap.integration.js && node tests/imagery.integration.js && node tests/historical-evidence.integration.js"
   },
   "keywords": [],
   "author": "",

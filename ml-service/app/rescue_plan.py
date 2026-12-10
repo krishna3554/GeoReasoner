@@ -9,7 +9,7 @@ from app.certainty import resolve_confidence_and_certainty
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "rescue_plans.json"
 
 VALID_DAMAGE_CLASSES = ("no-damage", "minor-damage", "major-damage", "destroyed")
-VALID_HAZARD_TYPES = ("flood", "fire", "structural", "unknown")
+VALID_HAZARD_TYPES = ("flood", "fire", "earthquake", "cyclone", "structural", "infrastructure", "medical", "shelter", "unknown")
 
 
 def load_rescue_plan_table(config_path: Optional[Path] = None) -> Dict[str, Any]:
@@ -38,7 +38,8 @@ def get_rescue_plan(
     if norm_hazard not in VALID_HAZARD_TYPES:
         norm_hazard = "unknown"
 
-    plan = table[norm_damage].get(norm_hazard) or table[norm_damage]["unknown"]
+    rule_hazard = "structural" if norm_hazard in ("earthquake", "infrastructure") else norm_hazard
+    plan = table[norm_damage].get(rule_hazard) or table[norm_damage]["unknown"]
 
     default_conf = 0.0
     resolved_conf, resolved_cert = resolve_confidence_and_certainty(
@@ -61,5 +62,5 @@ def get_rescue_plan(
         "certainty": resolved_cert,
         "deterministic": True,
         "advisory": True,
-        "provenance": "Project rule table; not an official US response protocol or deployment authorization.",
+        "provenance": "Project rule table; not an official response protocol or deployment authorization.",
     }

@@ -1,5 +1,6 @@
 const rolePermissions = {
   ADMIN: [
+    "/assistant",
     "/",
     "/map",
     "/incidents",
@@ -12,6 +13,7 @@ const rolePermissions = {
   ],
 
   INCIDENT_COMMANDER: [
+    "/assistant",
     "/",
     "/map",
     "/incidents",
@@ -22,6 +24,7 @@ const rolePermissions = {
   ],
 
   RESPONSE_TEAM: [
+    "/assistant",
     "/",
     "/map",
     "/incidents",
@@ -30,6 +33,7 @@ const rolePermissions = {
   ],
 
   ANALYST: [
+    "/assistant",
     "/",
     "/map",
     "/damage-analysis",
@@ -37,6 +41,7 @@ const rolePermissions = {
   ],
 
   VIEWER: [
+    "/assistant",
     "/",
     "/map",
     "/reports",
