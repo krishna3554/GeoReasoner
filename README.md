@@ -775,7 +775,7 @@ LIVE_RESPONSE_CHECK=1 ML_SERVICE_URL=http://127.0.0.1:8001 node scripts/verify-l
 
 This opt-in script calls the configured model and real external providers for both India and the US. Set `LIVE_RESPONSE_COUNTRY=IN` or `US` to select one. It requires an active local database user and running ML service. Synthetic operational records are rolled back; provider calls and any associated usage are real.
 
-The latest implementation verification recorded on **10 December 2026** passed 62 ML tests, 11 backend unit/contract tests, four backend database integration suites, frontend lint/build, and 15 browser fixture checks across desktop/mobile states. Separate live provider/model checks exercised both jurisdictions. These results describe that verification run; they do not guarantee future public-provider availability.
+The latest implementation verification recorded on **10 December 2026** passed 71 ML tests, the backend unit/contract tests, six backend database integration suites, and frontend lint/build. The assessment composer was also checked with long text and expanded coordinates at desktop (1440×900), short-window (1024×480), and mobile (390×700) sizes: the submit button remained visible, keyboard-focusable, and unobstructed. No incident was submitted during those layout checks. Separate earlier live provider/model checks exercised both jurisdictions. These results describe those verification runs; they do not guarantee future public-provider availability.
 
 Docker Compose configuration was validated. A complete container image build/deployment was not part of that verification.
 
@@ -861,7 +861,5 @@ required to regenerate historical digests.
 - [Backend environment template](backend/.env.example)
 - [ML environment template](ml-service/.env.example)
 - [Database migrations](backend/migrations)
-- [Project report](docs/GeoReasoner_Project_Report.md) — earlier project write-up; use this README and the current code for the latest assistant and India/US behavior.
-- [UI screenshots](docs/screenshots)
 
 Sample imagery has its own attribution and usage terms, including non-commercial benchmark material. Check the sample-data guide before redistributing those assets.
