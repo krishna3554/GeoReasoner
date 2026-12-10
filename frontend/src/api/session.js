@@ -28,15 +28,16 @@ export const getAuthHeaders = (isJson = true) => {
 };
 
 export const authFetch = async (url, options = {}) => {
+  const { expectJson = true, ...fetchOptions } = options;
   const base = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
   const target = url.replace("http://localhost:5000/api", base);
   let response;
   try {
-    response = await fetch(target, { ...options, signal: options.signal || AbortSignal.timeout(180000) });
+    response = await fetch(target, { ...fetchOptions, signal: fetchOptions.signal || AbortSignal.timeout(180000) });
   } catch (error) {
     throw new Error(error.name === "TimeoutError" ? "Request timed out. Please retry." : "Cannot reach the API. Check the backend connection and retry.", { cause: error });
   }
-  if (response.status !== 204 && !response.headers.get("content-type")?.includes("application/json")) {
+  if (expectJson && response.status !== 204 && !response.headers.get("content-type")?.includes("application/json")) {
     throw new Error(`API returned a non-JSON response (HTTP ${response.status}). Check the API URL and reverse proxy configuration.`);
   }
   if (response.status === 401) {

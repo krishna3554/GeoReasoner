@@ -14,6 +14,8 @@ const situationReportRoutes = require("./routes/situationReportRoutes");
 const protocolRoutes = require("./routes/protocolRoutes");
 const mlRoutes = require("./routes/mlRoutes");
 const { ensureMlTables } = require("./config/initMlTables");
+const responseAssistantRoutes = require("./routes/responseAssistantRoutes");
+const { startResponseWorker } = require("./services/responseWorkflow");
 
 
 const app = express();
@@ -37,6 +39,7 @@ app.use(
 
 app.use(
   "/uploads",
+  authenticateToken,
   express.static(path.join(__dirname, "../uploads"))
 );
 
@@ -53,10 +56,12 @@ app.use("/api/routes", routeRoutes);
 app.use("/api/situation-report", situationReportRoutes);
 app.use("/api/protocols", protocolRoutes);
 app.use("/api/ml", mlRoutes);
+app.use("/api/response-assistant", responseAssistantRoutes);
 
 ensureMlTables().catch((err) => {
   console.warn("Deferred ML table initialization:", err.message);
 });
+startResponseWorker();
 
 
 app.get("/", (req, res) => {

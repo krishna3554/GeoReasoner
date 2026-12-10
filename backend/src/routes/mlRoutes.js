@@ -2,7 +2,7 @@ const express = require("express");
 const authenticateToken = require("../middleware/authMiddleware");
 const authorizeRoles = require("../middleware/roleMiddleware");
 const damageUpload = require("../config/damageUpload");
-const { damageAnalysis, rescuePlan, route, allocate } = require("../controllers/mlController");
+const { damageAnalysis, rescuePlan, route, allocate, populationEstimate } = require("../controllers/mlController");
 
 const router = express.Router();
 router.use(authenticateToken);
@@ -18,4 +18,5 @@ router.post(
 router.post("/rescue-plan", rescuePlan);
 router.post("/route", route);
 router.post("/allocate", allocate);
+router.post("/population-estimate", populationEstimate);
 module.exports = router;

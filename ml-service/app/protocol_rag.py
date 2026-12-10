@@ -30,7 +30,7 @@ _HAZARD_FILTER_MAP = {
 }
 
 PROTOCOL_SYSTEM_PROMPT = """You are verifying whether a proposed disaster-response action complies with
-official Indian emergency-response protocols (NDMA / SDMA / NDRF) or the supplied official guidance.
+the supplied official guidance for the incident's jurisdiction (India or the United States).
 This is an advisory consistency review, not operational clearance or certification.
 
 Rules:
@@ -43,6 +43,13 @@ Rules:
   {"status": "consistent" | "flagged" | "insufficient_protocol_match", "notes": "1-3 sentence explanation grounded only in the retrieved excerpts"}"""
 
 _EMBEDDER_CACHE: Dict[str, Any] = {}
+
+_STOP_WORDS = {"the", "and", "for", "with", "from", "that", "this", "into", "are", "was", "will", "should", "would", "our", "their", "have", "has", "its", "not", "only", "before", "after"}
+_TERMS = {"flooded": "flood", "floodwater": "flood", "floodwaters": "flood", "flooding": "flood", "roads": "road", "driving": "drive", "vehicles": "vehicle", "evacuation": "evacuate", "evacuating": "evacuate", "officials": "official", "buildings": "building", "damaged": "damage", "structural": "damage", "returning": "return", "warnings": "warning", "instructions": "instruction", "ordered": "order"}
+
+
+def guidance_terms(text):
+    return {_TERMS.get(term, term) for term in re.findall(r"[a-z]{3,}", text.lower()) if term not in _STOP_WORDS}
 
 
 def get_embedder():
@@ -85,17 +92,19 @@ def retrieve_protocol_excerpts(
     proposed_action: str,
     top_k: int = 4,
     db_dir: Optional[Path] = None,
+    jurisdiction: Optional[str] = None,
 ) -> List[RetrievedProtocol]:
     """Embed query and retrieve top-k relevant protocol excerpts from Chroma."""
-    if db_dir is None and os.getenv("PROTOCOL_JURISDICTION", "INDIA").upper() == "US":
+    selected_jurisdiction = (jurisdiction or os.getenv("PROTOCOL_JURISDICTION", "IN")).upper()
+    if selected_jurisdiction in ("US", "USA"):
         corpus = json.loads((Path(__file__).parent / "us_guidance.json").read_text())
-        hazard = {"structural": "earthquake", "wildfire": "fire"}.get(hazard_type.lower(), hazard_type.lower())
-        query_terms = set(re.findall(r"[a-z]{3,}", proposed_action.lower()))
+        hazard = {"structural": "earthquake", "wildfire": "fire", "hurricane": "cyclone"}.get(hazard_type.lower(), hazard_type.lower())
+        query_terms = guidance_terms(proposed_action)
         results = []
         for item in corpus:
-            if hazard not in item["hazards"]:
+            if hazard not in item["hazards"] and "general" not in item["hazards"]:
                 continue
-            terms = set(re.findall(r"[a-z]{3,}", item["excerpt"].lower()))
+            terms = guidance_terms(item["excerpt"])
             score = len(query_terms & terms) / max(1, len(query_terms))
             results.append(RetrievedProtocol(source=item["source"], page=0, excerpt=item["excerpt"], relevance_score=round(score, 4)))
         return sorted(results, key=lambda item: item.relevance_score, reverse=True)[:top_k]
@@ -189,6 +198,7 @@ def check_protocol_compliance(
         proposed_action=request_data.proposed_action,
         top_k=request_data.top_k,
         db_dir=db_dir,
+        jurisdiction=request_data.jurisdiction,
     )
 
     max_rel = max((item.relevance_score for item in excerpts), default=0.0)

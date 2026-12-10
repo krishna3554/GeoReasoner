@@ -2,11 +2,12 @@
 
 import logging
 import math
-import os
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import networkx as nx
 import osmnx as ox
+from app.overpass import bounded_overpass, endpoints_for_point, serialized_osmnx
 from shapely.geometry import LineString, shape
 
 from app.certainty import confidence_to_certainty, weakest_certainty
@@ -74,6 +75,8 @@ def parse_damage_zones(damage_geojson: Optional[Dict[str, Any]]) -> List[Dict[st
         certainty = str(props.get("certainty", "unknown")).lower()
         if certainty not in ("confirmed", "likely", "unknown"):
             certainty = "unknown"
+        if certainty == "confirmed" and (props.get("verification_status") == "unverified" or props.get("assessment_source") == "image_model"):
+            certainty = "likely"
 
         # Buffer ~12m (~0.00011 deg) so roads bordering damaged footprints are weighted
         zones.append(
@@ -86,44 +89,37 @@ def parse_damage_zones(damage_geojson: Optional[Dict[str, Any]]) -> List[Dict[st
     return zones
 
 
+@serialized_osmnx
 def get_road_graph(bbox: Tuple[float, float, float, float]) -> nx.MultiDiGraph:
     """Fetch (and cache) the drivable road graph via OSMnx for (min_lon, min_lat, max_lon, max_lat)."""
-    cache_key = tuple(round(v, 3) for v in bbox)
-    if cache_key in _GRAPH_CACHE:
-        return _GRAPH_CACHE[cache_key]
+    cache_key = tuple(round(v, 6) for v in bbox)
+    cached = _GRAPH_CACHE.get(cache_key)
+    if cached is not None and time.monotonic() - cached.graph.get("cached_monotonic", 0) < 900:
+        return cached
 
-    endpoints = []
-    custom_url = os.getenv("OVERPASS_URL")
-    if custom_url:
-        endpoints.append(custom_url)
-    for ep in ("https://ovp.dresel.systems/api-as", "https://overpass-api.de/api"):
-        if ep not in endpoints:
-            endpoints.append(ep)
+    endpoints = endpoints_for_point((bbox[1] + bbox[3]) / 2, (bbox[0] + bbox[2]) / 2)
 
     last_exc: Exception | None = None
     graph = None
-    prev_url = getattr(ox.settings, "overpass_url", "https://overpass-api.de/api")
-    try:
-        ox.settings.requests_timeout = 8
-        ox.settings.timeout = 8
-        ox.settings.overpass_rate_limit = False
-        for ep in endpoints:
-            try:
-                ox.settings.overpass_url = ep
+    for ep in endpoints:
+        try:
+            with bounded_overpass(ep):
                 graph = ox.graph_from_bbox(bbox=bbox, network_type="drive", simplify=True)
-                if graph is not None and len(graph.nodes) > 0:
-                    break
-            except Exception as exc:
-                last_exc = exc
-                logger.warning("Overpass mirror %s failed for %s: %s", ep, bbox, exc)
-    finally:
-        ox.settings.overpass_url = prev_url
+            if graph is not None and len(graph.nodes) > 0:
+                graph.graph["overpass_endpoint"] = ep
+                break
+            graph = None
+        except Exception as exc:
+            graph = None
+            last_exc = exc
+            logger.warning("Overpass mirror %s failed for %s: %s", ep, bbox, exc)
 
     if graph is None:
         raise last_exc or RuntimeError("All Overpass mirrors failed")
 
     if len(_GRAPH_CACHE) >= 24:
         _GRAPH_CACHE.pop(next(iter(_GRAPH_CACHE)))
+    graph.graph["cached_monotonic"] = time.monotonic()
     _GRAPH_CACHE[cache_key] = graph
     return graph
 
@@ -277,9 +273,8 @@ def solve_shortest_path_on_digraph(
                 digraph, orig_node, dest_node, heuristic=heuristic, weight="weight"
             )
     except (nx.NetworkXNoPath, nx.NodeNotFound):
-        blocking_certs = stats.get("blocking_certainties") or ["confirmed"]
-        certainty = weakest_certainty(blocking_certs)
-        confidence = {"confirmed": 0.88, "likely": 0.62, "unknown": 0.35}[certainty]
+        # A disconnected/directional OSM graph is not a field observation of closure.
+        certainty, confidence = "unknown", 0.0
         return {
             "reachable": False,
             "algorithm": algo,
@@ -287,14 +282,14 @@ def solve_shortest_path_on_digraph(
             "distance_km": None,
             "weighted_cost": None,
             "eta_minutes": None,
-            "road_status": "Blocked",
+            "road_status": "No Route Found",
             "blocked_edges_avoided": stats["blocked_edges_count"],
             "penalized_edges_on_route": 0,
             "coordinates": [],
             "geojson": None,
             "certainty": certainty,
             "confidence": confidence,
-            "message": "No passable route exists due to confirmed road blockages.",
+            "message": "No route was found in the available road graph under the supplied constraints. This does not confirm a road closure.",
         }
 
     coords: List[List[float]] = []
@@ -316,6 +311,12 @@ def solve_shortest_path_on_digraph(
         geom = edge.get("geometry")
         if geom is not None:
             pts = [[round(lat, 6), round(lon, 6)] for lon, lat in geom.coords]
+            # OSM bidirectional edges can share a LineString with one orientation.
+            # Orient each geometry in the traversal direction before joining legs.
+            if len(pts) >= 2:
+                source = digraph.nodes[u]
+                if haversine_m(source["y"], source["x"], *pts[-1]) < haversine_m(source["y"], source["x"], *pts[0]):
+                    pts.reverse()
             if coords and pts and coords[-1] == pts[0]:
                 coords.extend(pts[1:])
             else:

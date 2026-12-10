@@ -17,16 +17,9 @@ import {
 } from "lucide-react";
 import { checkProtocol, getProtocolChecks } from "../api/protocols";
 import useEscapeKey from "../hooks/useEscapeKey";
+import Glass from "../components/SurfaceCard";
 
-function Glass({ children, className = "" }) {
-  return (
-    <div
-      className={`border border-cyan-400/15 bg-[#071522]/80 backdrop-blur-xl ${className}`}
-    >
-      {children}
-    </div>
-  );
-}
+
 
 
 function complianceStyle(status) {
@@ -81,6 +74,7 @@ export default function Protocols() {
   useEscapeKey(Boolean(selectedCheck), () => setSelectedCheck(null));
 
   const [hazardType, setHazardType] = useState("flood");
+  const [jurisdiction, setJurisdiction] = useState("US");
   const [damageClass, setDamageClass] = useState("major-damage");
   const [proposedAction, setProposedAction] = useState("");
   const [checking, setChecking] = useState(false);
@@ -124,6 +118,7 @@ export default function Protocols() {
       setChecking(true);
       setCheckError("");
       const res = await checkProtocol({
+        jurisdiction,
         hazard_type: hazardType,
         damage_class: damageClass,
         proposed_action: proposedAction.trim(),
@@ -176,11 +171,11 @@ export default function Protocols() {
         <div className="mb-5 flex shrink-0 items-start justify-between">
           <div>
             <div className="mb-2 text-[11px] font-semibold tracking-[0.28em] text-cyan-400">
-              GEOREASONER / US GUIDANCE REVIEW
+              GEOREASONER / JURISDICTION-AWARE GUIDANCE
             </div>
             <h1 className="text-3xl font-semibold tracking-tight">Protocols</h1>
             <p className="mt-1 text-sm text-slate-500">
-              Verify proposed disaster-response actions against cited US public-safety guidance. Limited coverage; not operational certification.
+              Review proposed response actions against cited India or United States guidance. Source coverage and jurisdiction remain explicit.
             </p>
           </div>
 
@@ -248,7 +243,7 @@ export default function Protocols() {
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-[10px] font-semibold tracking-[0.2em] text-cyan-400">
-                NDMA / OFFICIAL PROTOCOL RAG CHECK
+                {jurisdiction === "IN" ? "INDIA / NDMA GUIDANCE REVIEW" : "UNITED STATES / OFFICIAL GUIDANCE REVIEW"}
               </div>
               <h2 className="mt-1 text-base font-semibold">
                 Check Proposed Action Against Official Protocols
@@ -259,6 +254,12 @@ export default function Protocols() {
           </div>
 
           <form onSubmit={handleRunCheck} className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+            <div className="lg:col-span-12">
+              <label className="mb-1 block text-[10px] uppercase text-slate-500" htmlFor="protocol-jurisdiction">Jurisdiction</label>
+              <select id="protocol-jurisdiction" value={jurisdiction} onChange={(event) => setJurisdiction(event.target.value)} className="h-10 rounded-lg border px-3 text-xs">
+                <option value="IN">India</option><option value="US">United States</option>
+              </select>
+            </div>
             <div className="lg:col-span-2">
               <label className="mb-1 block text-[10px] uppercase text-slate-500">
                 Hazard Type
@@ -271,6 +272,7 @@ export default function Protocols() {
                 <option value="flood">flood</option>
                 <option value="earthquake">earthquake</option>
                 <option value="cyclone">cyclone</option>
+                <option value="tornado">tornado</option>
                 <option value="fire">fire</option>
                 <option value="structural">structural</option>
               </select>
@@ -425,7 +427,7 @@ export default function Protocols() {
                   {filteredChecks.length} protocol checks recorded
                 </p>
               </div>
-              <div className="text-xs text-slate-500">Cited US public-safety sources</div>
+              <div className="text-xs text-slate-500">Cited jurisdiction-specific sources</div>
             </div>
           </div>
 

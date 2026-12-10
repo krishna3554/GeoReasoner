@@ -10,10 +10,12 @@ function buildInsightsFromSummary(summary, rescuePlan) {
 
   if (summary?.geometry_source === "osm_building") {
     insights.push(`${summary.total_features} OSM building footprints analyzed within AOI`);
-  } else {
+  } else if (summary?.geometry_source === "grid_fallback") {
     insights.push(
       `${summary?.total_features || 0} grid cells (${summary?.grid_cell_size_m || 50}m) analyzed via sparse-footprint fallback`
     );
+  } else if (summary?.geometry_source === "image_pair") {
+    insights.push("Whole-image model classification; building locations and counts were not assessed.");
   }
 
   if (counts["destroyed"] > 0) {
@@ -97,7 +99,14 @@ function formatAnalysisRow(row) {
     confidence_score: confFloat,
     certainty: row.certainty,
     buildings: Number(row.buildings_count || summary?.total_features || 0),
-    affected: summary?.affected_people_source === "reported" && row.affected_people !== null ? Number(row.affected_people) : null,
+    affected:
+      summary?.affected_people_source === "reported" &&
+      row.affected_people !== null
+        ? Number(row.affected_people)
+        : null,
+    affected_source: summary?.affected_people_source || "unknown",
+    population_estimate: summary?.population_estimate || null,
+    exposed_population: summary?.population_estimate?.estimated_population ?? null,
     image: row.post_image_url || row.pre_image_url || null,
     pre_image_url: row.pre_image_url,
     post_image_url: row.post_image_url,
@@ -167,6 +176,9 @@ const cleanupUploadedFiles = (files = []) => {
 const analyzeDamage = async (req, res) => {
   const preFile = req.files?.pre_image?.[0];
   const postFile = req.files?.post_image?.[0];
+  const generatedFiles = [];
+  let client = null;
+  let committed = false;
   try {
     await ensureMlTables();
 
@@ -202,11 +214,17 @@ const analyzeDamage = async (req, res) => {
 
     formData.append("pre_image", preBlob, preFile.originalname || "pre.png");
     formData.append("post_image", postBlob, postFile.originalname || "post.png");
+    for (const key of ["pre_metadata", "post_metadata"]) {
+      const metadata = req.files?.[key]?.[0];
+      if (metadata) {
+        if (metadata.size > 2 * 1024 * 1024) throw Object.assign(new Error("xBD metadata must be at most 2 MB per file"), { status: 400 });
+        formData.append(key, new Blob([fs.readFileSync(metadata.path)], { type: "application/json" }), metadata.originalname);
+      }
+    }
     if (bbox) formData.append("bbox", typeof bbox === "string" ? bbox : JSON.stringify(bbox));
-    if (min_lat !== undefined) formData.append("min_lat", String(min_lat));
-    if (min_lon !== undefined) formData.append("min_lon", String(min_lon));
-    if (max_lat !== undefined) formData.append("max_lat", String(max_lat));
-    if (max_lon !== undefined) formData.append("max_lon", String(max_lon));
+    for (const [key, value] of Object.entries({ min_lat, min_lon, max_lat, max_lon })) {
+      if (value !== undefined && value !== null && value !== "") formData.append(key, String(value));
+    }
     formData.append("hazard_type", hazard_type);
     formData.append("padding_px", String(padding_px));
     formData.append("cell_size_m", String(cell_size_m));
@@ -220,10 +238,12 @@ const analyzeDamage = async (req, res) => {
       cleanupUploadedFiles([preFile, postFile]);
       return res.status(400).json({ message: "Reported affected people must be a non-negative integer" });
     }
-    const georeferenced = Boolean(bbox) || suppliedBounds.length === 4;
-    const mlResult = await callMlMultipart(georeferenced ? "/damage-analysis" : "/classify-pair", formData);
+    const { pre_preview_png, post_preview_png, ...mlResult } = await callMlMultipart("/assess-pair", formData);
 
-    const codeResult = await pool.query(`
+    client = await pool.connect();
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(734189202)");
+    const codeResult = await client.query(`
       SELECT COALESCE(
         MAX(CAST(SUBSTRING(analysis_code FROM 5) AS INTEGER)),
         0
@@ -233,8 +253,15 @@ const analyzeDamage = async (req, res) => {
     `);
     const analysisCode = `DMG-${String(codeResult.rows[0].next_number).padStart(3, "0")}`;
 
-    const preImageUrl = `/uploads/damage-analysis/${path.basename(preFile.path)}`;
-    const postImageUrl = `/uploads/damage-analysis/${path.basename(postFile.path)}`;
+    const previewUrl = (file, encoded) => {
+      if (!encoded) return `/uploads/damage-analysis/${path.basename(file.path)}`;
+      const previewPath = `${file.path}-preview.png`;
+      fs.writeFileSync(previewPath, Buffer.from(encoded, "base64"));
+      generatedFiles.push({ path: previewPath });
+      return `/uploads/damage-analysis/${path.basename(previewPath)}`;
+    };
+    const preImageUrl = previewUrl(preFile, pre_preview_png);
+    const postImageUrl = previewUrl(postFile, post_preview_png);
 
     const boundsObj = mlResult.summary?.bounds || {
       min_lon: Number(min_lon),
@@ -244,14 +271,17 @@ const analyzeDamage = async (req, res) => {
     };
 
     const buildingsCount = Number(mlResult.summary?.total_features || mlResult.features?.length || 0);
-    const estimatedAffected = affected_people === null || affected_people === "" ? null : Number(affected_people);
+    const manualAffected = affected_people === null || affected_people === "" ? null : Number(affected_people);
+    const worldpopEst = mlResult.summary?.population_estimate?.estimated_population;
+    const estimatedAffected = manualAffected;
+    const affectedSource = manualAffected !== null ? "reported" : "unknown";
 
     const geojsonPayload = {
       type: "FeatureCollection",
       features: mlResult.features || [],
     };
 
-    const insertResult = await pool.query(
+    const insertResult = await client.query(
       `
       INSERT INTO damage_analyses (
         analysis_code,
@@ -284,7 +314,7 @@ const analyzeDamage = async (req, res) => {
         preImageUrl,
         postImageUrl,
         JSON.stringify(geojsonPayload),
-        JSON.stringify({ ...mlResult.summary, affected_people_source: estimatedAffected === null ? "unknown" : "reported" }),
+        JSON.stringify({ ...mlResult.summary, affected_people_source: affectedSource }),
         JSON.stringify(mlResult.rescue_plan || null),
         mlResult.summary?.dominant_damage_class || "no-damage",
         mlResult.confidence || 0,
@@ -297,12 +327,16 @@ const analyzeDamage = async (req, res) => {
     );
 
     if (incident_id) {
-      await pool.query(
+      await client.query(
         `
         UPDATE incidents
         SET ai_damage_level = $1,
             confidence = $2,
             ai_recommendation = COALESCE($3, ai_recommendation),
+            affected_people = CASE WHEN $5::integer IS NOT NULL THEN $5 ELSE affected_people END,
+            affected_people_source = CASE WHEN $5::integer IS NOT NULL THEN 'reported' ELSE affected_people_source END,
+            exposed_population = COALESCE($6::numeric, exposed_population),
+            population_estimate = COALESCE($7::jsonb, population_estimate),
             updated_at = CURRENT_TIMESTAMP
         WHERE id::text = $4 OR incident_code = $4
         `,
@@ -311,22 +345,34 @@ const analyzeDamage = async (req, res) => {
           Math.round(Number(mlResult.confidence || 0) * 100),
           mlResult.rescue_plan?.summary || null,
           String(incident_id),
+          estimatedAffected, worldpopEst ?? null, mlResult.summary?.population_estimate ? JSON.stringify(mlResult.summary.population_estimate) : null,
         ]
       );
     }
 
+    await client.query("COMMIT");
+    committed = true;
     const formatted = formatAnalysisRow(insertResult.rows[0]);
     res.status(201).json({
       message: "Damage analysis completed",
       analysis: formatted,
       ...mlResult,
     });
+    if (incident_id && !process.env.SKIP_AUTO_RESPONSE && !process.env.SKIP_AUTO_WORLDPOP) {
+      pool.query("SELECT id FROM incidents WHERE id::text=$1 OR incident_code=$1 LIMIT 1", [String(incident_id)])
+        .then(result => result.rows[0] && require("../services/responseWorkflow").enqueueForIncident(result.rows[0].id, req.user))
+        .catch(error => console.warn("Response refresh after damage assessment deferred:", error.message));
+    }
   } catch (error) {
-    cleanupUploadedFiles([preFile, postFile]);
+    if (client && !committed) await client.query("ROLLBACK").catch(() => {});
+    if (!committed) cleanupUploadedFiles([preFile, postFile, ...generatedFiles]);
     console.error("Analyze damage error:", error);
     res.status(error.status || 500).json({
       message: error.message || "Failed to run damage analysis",
     });
+  } finally {
+    cleanupUploadedFiles([req.files?.pre_metadata?.[0], req.files?.post_metadata?.[0]]);
+    if (client) client.release();
   }
 };
 
@@ -352,9 +398,91 @@ const getRescuePlan = async (req, res) => {
   }
 };
 
+const estimateAnalysisPopulation = async (req, res) => {
+  try {
+    await ensureMlTables();
+    const { id } = req.params;
+    const found = await pool.query(
+      `SELECT * FROM damage_analyses WHERE id::text = $1 OR analysis_code = $1 LIMIT 1`,
+      [String(id)]
+    );
+    if (found.rows.length === 0) {
+      return res.status(404).json({ message: "Damage analysis not found" });
+    }
+    const row = found.rows[0];
+    const bbox = typeof row.bbox === "string" ? JSON.parse(row.bbox) : row.bbox;
+    const summary = typeof row.summary === "string" ? JSON.parse(row.summary) : row.summary || {};
+
+    let popPayload = null;
+    if (
+      bbox &&
+      bbox.min_lon != null &&
+      bbox.min_lat != null &&
+      bbox.max_lon != null &&
+      bbox.max_lat != null &&
+      Number(bbox.min_lon) < Number(bbox.max_lon) &&
+      Number(bbox.min_lat) < Number(bbox.max_lat)
+    ) {
+      popPayload = { bbox, year: 2026 };
+    } else if (row.incident_id) {
+      const incRes = await pool.query(
+        `SELECT latitude, longitude FROM incidents WHERE id::text = $1 OR incident_code = $1 LIMIT 1`,
+        [String(row.incident_id)]
+      );
+      if (incRes.rows[0]?.latitude != null && incRes.rows[0]?.longitude != null) {
+        popPayload = {
+          latitude: Number(incRes.rows[0].latitude),
+          longitude: Number(incRes.rows[0].longitude),
+          radius_m: 500,
+          year: 2026,
+        };
+      }
+    }
+
+    if (!popPayload) {
+      return res.status(400).json({
+        message: "This analysis has no AOI bounding box or linked incident coordinates to query WorldPop.",
+      });
+    }
+
+    const popEst = await callMlJson("/population-estimate", popPayload);
+    if (popEst.estimated_population == null || !Number.isFinite(Number(popEst.estimated_population)) || Number(popEst.estimated_population) < 0) throw Object.assign(new Error("Population provider returned no valid estimate"), { status: 502 });
+    const estCount = Math.round(Number(popEst.estimated_population));
+    const nextSummary = {
+      ...summary,
+      population_estimate: popEst,
+      affected_people_source: summary.affected_people_source === "reported" ? "reported" : "unknown",
+    };
+
+    const updated = await pool.query(
+      `UPDATE damage_analyses SET summary = $1 WHERE id = $2 RETURNING *`,
+      [JSON.stringify(nextSummary), row.id]
+    );
+
+    if (row.incident_id) {
+      await pool.query(
+        `UPDATE incidents SET exposed_population = $1, population_estimate = $3::jsonb, updated_at = CURRENT_TIMESTAMP
+         WHERE id::text = $2 OR incident_code = $2`,
+        [estCount, String(row.incident_id), JSON.stringify(popEst)]
+      );
+    }
+
+    res.json({
+      analysis: formatAnalysisRow(updated.rows[0]),
+      population_estimate: popEst,
+    });
+  } catch (error) {
+    console.error("Estimate analysis population error:", error);
+    res.status(error.status || 502).json({
+      message: error.message || "Failed to estimate population for damage analysis",
+    });
+  }
+};
+
 module.exports = {
   getDamageAnalyses,
   getDamageAnalysisById,
   analyzeDamage,
   getRescuePlan,
+  estimateAnalysisPopulation,
 };

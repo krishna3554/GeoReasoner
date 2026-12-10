@@ -1,0 +1,9 @@
+.venv
+.env
+.env.*
+__pycache__
+.pytest_cache
+protocol_db
+cache
+sample_data
+tests

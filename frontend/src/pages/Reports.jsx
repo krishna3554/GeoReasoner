@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { Download, FileText } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { SourceLinks, DocumentedDeployments } from "../components/IncidentSources";
 import { getIncidents } from "../api/incidents";
 import { generateSituationReport, listSituationReports } from "../api/situationReport";
 import "../components/operations.css";
@@ -7,13 +9,15 @@ import "../components/operations.css";
 const CAN_GENERATE_ROLES = ["ADMIN", "INCIDENT_COMMANDER", "ANALYST"];
 
 export default function Reports() {
+  const [searchParams] = useSearchParams();
+  const requestedIncident = searchParams.get("incident");
   const user = JSON.parse(localStorage.getItem("user") || "null");
   const canGenerate = CAN_GENERATE_ROLES.includes(user?.role);
 
   const [reports, setReports] = useState([]);
   const [incidents, setIncidents] = useState([]);
   const [selected, setSelected] = useState(null);
-  const [incidentId, setIncidentId] = useState("ALL");
+  const [incidentId, setIncidentId] = useState(requestedIncident || "ALL");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -25,7 +29,8 @@ export default function Reports() {
         if (active) {
           setReports(r.reports || []);
           setIncidents(i.incidents || []);
-          setSelected((r.reports || [])[0] || null);
+          const requested = (i.incidents || []).find(item => item.id === requestedIncident);
+          setSelected((r.reports || []).find(report => requested && [requested.id, requested.incident_code].includes(report.incident_id)) || (r.reports || [])[0] || null);
         }
       })
       .catch((e) => {
@@ -37,7 +42,7 @@ export default function Reports() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [requestedIncident]);
 
   async function generate() {
     if (!canGenerate) return;
@@ -153,7 +158,7 @@ export default function Reports() {
                 >
                   <div>
                     <p className="panel-kicker">REPORT #{selected.id} · SCOPE {selected.incident_id}</p>
-                    <h2 style={{ margin: 0 }}>Incident Situation Briefing</h2>
+                    <h2 style={{ margin: 0 }}>{selected.structured_input?.report_kind === 'historical_evidence_digest' ? 'Historical Evidence Digest' : 'Incident Situation Briefing'}</h2>
                     <small style={{ color: "var(--muted)" }}>
                       {selected.created_at ? new Date(selected.created_at).toLocaleString() : ""}
                     </small>
@@ -164,9 +169,54 @@ export default function Reports() {
                   </button>
                 </div>
 
-                <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.6, marginBottom: 20 }}>
+                {selected.structured_input?.official_records && <>
+                  <p className="operation-caveat">Historical case · deterministic source digest, not an agency-issued report or a current dispatch recommendation.</p>
+                  <SourceLinks sources={selected.structured_input.official_records.source_reports} />
+                </>}
+
+                <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: 1.6, marginBottom: 16 }}>
                   {selected.situation_summary}
                 </p>
+
+                {selected.structured_input?.damage_summary?.population_impact && (
+                  <div
+                    style={{
+                      border: "1px solid var(--line)",
+                      background: "#FAF8F4",
+                      borderRadius: 8,
+                      padding: "12px 14px",
+                      marginBottom: 18,
+                    }}
+                  >
+                    <p className="panel-kicker" style={{ marginBottom: 4 }}>
+                      POPULATION EXPOSURE BASELINE
+                    </p>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 18, alignItems: "baseline" }}>
+                      <strong style={{ fontSize: 20 }}>
+                        ~{Number(
+                          selected.structured_input.damage_summary.population_impact.estimated_population_affected || 0
+                        ).toLocaleString()}{" "}
+                        residents
+                      </strong>
+                      <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                        {selected.structured_input.damage_summary.population_impact.source}
+                        {selected.structured_input.damage_summary.population_impact.area_km2 != null
+                          ? ` · ${selected.structured_input.damage_summary.population_impact.area_km2} km²`
+                          : ""}
+                        {selected.structured_input.damage_summary.population_impact.density_per_km2 != null
+                          ? ` · ${Math.round(
+                              selected.structured_input.damage_summary.population_impact.density_per_km2
+                            ).toLocaleString()}/km²`
+                          : ""}
+                      </span>
+                    </div>
+                    <p style={{ fontSize: 11, color: "var(--muted)", marginTop: 4, marginBottom: 0 }}>
+                      {selected.structured_input.damage_summary.population_impact.note}
+                    </p>
+                  </div>
+                )}
+
+                {selected.structured_input?.report_kind === 'historical_evidence_digest' && <DocumentedDeployments deployments={selected.structured_input.documented_deployments} />}
 
                 <h2 style={{ marginBottom: 10 }}>Recommended actions</h2>
                 <ol style={{ paddingLeft: 20, margin: 0, display: "grid", gap: 10 }}>

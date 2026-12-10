@@ -122,6 +122,13 @@ export const getAllAssignments = async () => {
   return data;
 };
 
+export const getDocumentedDeployments = async () => {
+  const response = await authFetch('http://localhost:5000/api/resource-assignments/documented-deployments', { headers: getAuthHeaders() });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || 'Failed to load historical deployments');
+  return data.deployments || [];
+};
+
 export const autoAllocateResources = async (payload = {}) => {
   const response = await authFetch(
     "http://localhost:5000/api/resource-assignments/auto-allocate",
@@ -150,6 +157,45 @@ export const updateResourceAssignment = async (id, payload) => {
   const data = await response.json();
   if (!response.ok) {
     throw new Error(data.message || "Failed to update assignment");
+  }
+  return data;
+};
+
+export const matchNearestResources = async (payload) => {
+  const response = await authFetch(`${API_URL}/nearest`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to match nearest resources");
+  }
+  return data;
+};
+
+export const fetchLiveOsmResources = async (payload) => {
+  const response = await authFetch(`${API_URL}/live-osm`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to fetch live OpenStreetMap resources");
+  }
+  return data;
+};
+
+export const importOsmResources = async (resources) => {
+  const response = await authFetch(`${API_URL}/import-osm`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ resources }),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to import live resources");
   }
   return data;
 };

@@ -20,8 +20,12 @@ const storage = multer.diskStorage({
 });
 
 const fileFilter = (req, file, cb) => {
+  if (["pre_metadata", "post_metadata"].includes(file.fieldname)) {
+    return path.extname(file.originalname).toLowerCase() === ".json" ? cb(null, true) : cb(new Error("xBD metadata must be JSON"), false);
+  }
   const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/tiff"];
-  if (allowedTypes.includes(file.mimetype)) {
+  const tiff = [".tif", ".tiff"].includes(path.extname(file.originalname).toLowerCase());
+  if (allowedTypes.includes(file.mimetype) || (tiff && ["application/octet-stream", "image/geotiff"].includes(file.mimetype))) {
     cb(null, true);
   } else {
     cb(new Error("Only JPG, PNG, WEBP and TIFF images are allowed"), false);

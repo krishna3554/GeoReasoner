@@ -1,4 +1,10 @@
 const ML_SERVICE_URL = (process.env.ML_SERVICE_URL || "http://localhost:8000").replace(/\/+$/, "");
+const { createHmac } = require("node:crypto");
+function serviceHeaders() {
+  const token = process.env.ML_SERVICE_TOKEN || (process.env.JWT_SECRET
+    ? createHmac("sha256", process.env.JWT_SECRET).update("georeasoner-ml-service-v1").digest("hex") : null);
+  return token ? { "X-GeoReasoner-Service-Token": token } : {};
+}
 
 async function parseMlError(response) {
   const text = await response.text();
@@ -24,7 +30,7 @@ async function callMlJson(path, body, method = "POST") {
   const response = await fetch(`${ML_SERVICE_URL}${path}`, {
     method,
     signal: AbortSignal.timeout(150000),
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...serviceHeaders() },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
@@ -43,6 +49,7 @@ async function callMlMultipart(path, formData) {
   const response = await fetch(`${ML_SERVICE_URL}${path}`, {
     method: "POST",
     signal: AbortSignal.timeout(150000),
+    headers: serviceHeaders(),
     body: formData,
   });
 
@@ -61,4 +68,5 @@ module.exports = {
   ML_SERVICE_URL,
   callMlJson,
   callMlMultipart,
+  serviceHeaders,
 };

@@ -6,11 +6,13 @@ import { coordinates } from "../utils/coordinates";
 import { getGeoJsonFeatureStyle } from "../utils/certainty";
 import "leaflet/dist/leaflet.css";
 import "./operations.css";
+import AssessmentImagery from "./AssessmentImagery";
 
 const DEFAULT_INDIA_CENTER = [20.5937, 78.9629];
 const DEFAULT_INDIA_ZOOM = 5;
+const DEFAULT_US_CENTER = [39.5, -98.35];
 
-function Focus({ analyses, focus, fit, reset }) {
+function Focus({ analyses, focus, fit, reset, region }) {
   const map = useMap();
   const lat = focus?.[0];
   const lon = focus?.[1];
@@ -29,8 +31,8 @@ function Focus({ analyses, focus, fit, reset }) {
   }, [map, analyses, lat, lon, fit]);
 
   useEffect(() => {
-    if (reset) map.setView(DEFAULT_INDIA_CENTER, DEFAULT_INDIA_ZOOM);
-  }, [map, reset]);
+    if (reset) map.setView(region === "US" ? DEFAULT_US_CENTER : DEFAULT_INDIA_CENTER, region === "US" ? 4 : DEFAULT_INDIA_ZOOM);
+  }, [map, reset, region]);
 
   return null;
 }
@@ -38,22 +40,38 @@ function Focus({ analyses, focus, fit, reset }) {
 export default function OperationalMap({
   incidents = [],
   resources = [],
+  liveResources = [],
+  assignments = [],
+  matchLinks = [],
   analyses = [],
   routes = [],
   focus = null,
   onSelectIncident = null,
-  kicker = "LIVE DAMAGE MAP",
-  title = "India / Maharashtra response view",
+  kicker = "OPERATIONAL ASSESSMENT MAP",
+  title = "India + United States response view",
 }) {
   const [fit, setFit] = useState(0);
   const [reset, setReset] = useState(0);
+  const [region, setRegion] = useState("US");
   const [satellite, setSatellite] = useState(false);
+  const [imageryId, setImageryId] = useState("");
+  const [imageryDate, setImageryDate] = useState("post");
+  const [imageOpacity, setImageOpacity] = useState(0.85);
+  const [imageryStatus, setImageryStatus] = useState("");
   const [layers, setLayers] = useState({
     damage: true,
     incidents: true,
     resources: true,
     routes: true,
   });
+
+  const activeAssignedByResource = new Map();
+  for (const a of assignments) {
+    const status = String(a.status || "Assigned");
+    if (["Assigned", "Dispatched"].includes(status)) {
+      activeAssignedByResource.set(String(a.resource_id || a.unit_id), a);
+    }
+  }
 
   return (
     <section className="map-panel">
@@ -66,9 +84,10 @@ export default function OperationalMap({
           <h2>{title}</h2>
         </div>
         <div className="map-actions" style={{ flexWrap: "wrap", alignItems: "center" }}>
-          <button type="button" onClick={() => setReset((n) => n + 1)}>
+          <button type="button" onClick={() => { setRegion("IN"); setReset((n) => n + 1); }}>
             India view
           </button>
+          <button type="button" onClick={() => { setRegion("US"); setReset((n) => n + 1); }}>US view</button>
           <button
             type="button"
             disabled={!analyses.some((a) => a.geojson?.features?.length)}
@@ -93,9 +112,9 @@ export default function OperationalMap({
         </div>
       </div>
 
-      <div className="map-toolbar" style={{ borderBottom: "1px solid var(--line)", background: "#FAF8F4" }}>
+      <div className="map-toolbar" style={{ display: "flex", gap: 16, flexWrap: "wrap", padding: "10px 14px", borderBottom: "1px solid var(--line)", background: "#FAF8F4" }}>
         {Object.keys(layers).map((key) => (
-          <label key={key} style={{ fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>
+          <label key={key} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>
             <input
               type="checkbox"
               checked={layers[key]}
@@ -106,8 +125,12 @@ export default function OperationalMap({
         ))}
       </div>
 
+      <div className="assessment-imagery-controls">
+        <label>Assessment image<select value={imageryId} onChange={e => setImageryId(e.target.value)}><option value="">Basemap only</option>{analyses.filter(a => a.geojson?.features?.length && a.bbox?.min_lat != null && a.bbox?.max_lat != null).map(a => <option key={a.id} value={a.id}>{a.title || a.id}</option>)}</select></label>
+        {imageryId && <><label>Date<select value={imageryDate} onChange={e => setImageryDate(e.target.value)}><option value="post">Post-disaster</option><option value="pre">Pre-disaster</option></select></label><label>Image opacity<input type="range" min="0.2" max="1" step="0.05" value={imageOpacity} onChange={e => setImageOpacity(Number(e.target.value))} /></label><small role="status">{imageryStatus}</small></>}
+      </div>
       <div className="map-wrap">
-        <MapContainer center={DEFAULT_INDIA_CENTER} zoom={DEFAULT_INDIA_ZOOM} className="response-map">
+        <MapContainer center={DEFAULT_US_CENTER} zoom={4} className="response-map">
           <TileLayer
             key={String(satellite)}
             url={
@@ -121,7 +144,8 @@ export default function OperationalMap({
                 : '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
             }
           />
-          <Focus analyses={analyses} focus={focus} fit={fit} reset={reset} />
+          <Focus analyses={analyses} focus={focus} fit={fit} reset={reset} region={region} />
+          {imageryId && <AssessmentImagery analysis={analyses.find(a => String(a.id) === imageryId)} date={imageryDate} opacity={imageOpacity} onStatus={setImageryStatus} />}
 
           {layers.damage &&
             analyses
@@ -134,7 +158,8 @@ export default function OperationalMap({
                   onEachFeature={(feature, layer) => {
                     const p = feature.properties || {};
                     const content = document.createElement("div");
-                    content.textContent = `${a.title || "Assessment"}: ${p.damage_class || "Unclassified"} · ${p.certainty || "unknown"}. Model estimate; field verification required.`;
+                    const popText = a.affected != null ? ` · Est. AOI population: ~${Number(a.affected).toLocaleString()} residents` : "";
+                    content.textContent = `${a.title || "Assessment"}: ${p.damage_class || "Unclassified"} · ${p.certainty || "unknown"}${popText}. Model estimate; field verification required.`;
                     layer.bindPopup(content);
                   }}
                 />
@@ -146,7 +171,7 @@ export default function OperationalMap({
                 key={inc.id}
                 center={coordinates(inc)}
                 radius={8}
-                pathOptions={{ color: "#D9541F", fillColor: "#D9541F", fillOpacity: 0.7 }}
+                pathOptions={{ color: inc.is_historical ? '#476bb0' : '#D9541F', fillColor: inc.is_historical ? '#476bb0' : '#D9541F', fillOpacity: 0.7 }}
                 eventHandlers={
                   onSelectIncident
                     ? {
@@ -157,28 +182,91 @@ export default function OperationalMap({
               >
                 <Popup>
                   <strong>{inc.title || inc.name || inc.incident_code}</strong>
+                  {inc.is_historical && <><br /><strong>Historical case · {new Date(inc.occurred_at).toLocaleDateString()}</strong><br />Satellite sample center, not the full disaster footprint.</>}
                   <br />
                   {inc.location}
                   <br />
                   {inc.severity} · {inc.status}
+                  {inc.affected_people != null ? (
+                    <>
+                      <br />
+                      Reported affected: {Number(inc.affected_people).toLocaleString()} people
+                    </>
+                  ) : null}
+                  {inc.exposed_population != null && <><br />Population in area: ~{Number(inc.exposed_population).toLocaleString()} residents</>}
                 </Popup>
               </CircleMarker>
             ))}
 
           {layers.resources &&
-            resources.filter(coordinates).map((r) => (
+            resources.filter(coordinates).map((r) => {
+              const assigned = activeAssignedByResource.get(String(r.id)) || activeAssignedByResource.get(String(r.resourceUuid));
+              const isAllocated = Boolean(assigned) || r.status === "Deployed";
+              return (
+                <CircleMarker
+                  key={r.id}
+                  center={coordinates(r)}
+                  radius={isAllocated ? 8 : 6}
+                  pathOptions={{
+                    color: isAllocated ? "#D9541F" : "#1E5C45",
+                    weight: isAllocated ? 3 : 2,
+                    fillColor: "#1E5C45",
+                    fillOpacity: 0.9,
+                  }}
+                >
+                  <Popup>
+                    <strong>{r.name}</strong>
+                    <br />
+                    {r.category} · {r.status}
+                    {r.distance_km != null ? ` · ${r.distance_km} km` : ""}
+                    {assigned ? (
+                      <>
+                        <br />
+                        Allocated → {assigned.incident_title || assigned.incident_code}
+                      </>
+                    ) : null}
+                  </Popup>
+                </CircleMarker>
+              );
+            })}
+
+          {layers.resources &&
+            liveResources.filter(coordinates).map((lr) => (
               <CircleMarker
-                key={r.id}
-                center={coordinates(r)}
+                key={`osm-${lr.osm_id || lr.name}-${lr.latitude}-${lr.longitude}`}
+                center={coordinates(lr)}
                 radius={6}
-                pathOptions={{ color: "#1E5C45", fillColor: "#1E5C45", fillOpacity: 0.8 }}
+                pathOptions={{
+                  color: lr.incident_type_match ? "#1D4ED8" : "#64748B",
+                  fillColor: lr.incident_type_match ? "#2563EB" : "#94A3B8",
+                  fillOpacity: 0.85,
+                }}
               >
                 <Popup>
-                  <strong>{r.name}</strong>
+                  <strong>{lr.name}</strong>
                   <br />
-                  {r.category} · {r.status}
+                  {lr.type} · {lr.distance_km} km away
+                  <br />
+                  {lr.match_reason} (OpenStreetMap · availability unverified)
                 </Popup>
               </CircleMarker>
+            ))}
+
+          {layers.routes &&
+            matchLinks.map((link, idx) => (
+              <Polyline
+                key={`match-${idx}`}
+                positions={link.positions}
+                pathOptions={{
+                  color: "#B7791F",
+                  weight: 3,
+                  dashArray: "6 6",
+                }}
+              >
+                <Popup>
+                  <strong>{link.label}</strong>
+                </Popup>
+              </Polyline>
             ))}
 
           {layers.routes &&

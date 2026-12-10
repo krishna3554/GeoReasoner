@@ -1,10 +1,11 @@
+import EvidenceImage from "../components/EvidenceImage";
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   Search,
   Filter,
   MapPin,
-  Clock,
   Users,
   ShieldAlert,
   CheckCircle2,
@@ -15,6 +16,8 @@ import {
   Upload,
   Plus,
   Trash2,
+  Navigation,
+  Globe,
 } from "lucide-react";
 
 import {
@@ -23,9 +26,18 @@ import {
   createIncident as createIncidentApi,
   uploadIncidentImage,
   updateIncident,
-  deleteIncident
+  deleteIncident,
+  estimatePopulation,
 } from "../api/incidents";
+import {
+  matchNearestResources,
+  importOsmResources,
+  createResourceAssignment,
+} from "../api/resources";
 import useEscapeKey from "../hooks/useEscapeKey";
+import Glass from "../components/SurfaceCard";
+import IncidentTimeline from "../components/IncidentTimeline";
+import IncidentSources from "../components/IncidentSources";
 
 
 const severityStyles = {
@@ -41,15 +53,7 @@ const statusStyles = {
   Resolved: "text-emerald-400",
 };
 
-function Glass({ children, className = "" }) {
-  return (
-    <div
-      className={`border border-cyan-400/15 bg-[#071522]/75 backdrop-blur-xl ${className}`}
-    >
-      {children}
-    </div>
-  );
-}
+
 
 export default function Incidents() {
 const [incidents, setIncidents] = useState([]);
@@ -75,6 +79,7 @@ const [error, setError] = useState("");
   // CREATE INCIDENT STATES
   const [incidentType, setIncidentType] =
     useState("Flood");
+  const [incidentCountry, setIncidentCountry] = useState("US");
 
   const [incidentLocation, setIncidentLocation] =
     useState("");
@@ -91,11 +96,126 @@ const [error, setError] = useState("");
   const [analyzing] =
     useState(false);
 
+  const navigate = useNavigate();
   const [aiResult, setAiResult] =
     useState(null);
+  const [nearestLoading, setNearestLoading] = useState(false);
+  const [nearestResult, setNearestResult] = useState(null);
+  const [nearestError, setNearestError] = useState("");
+  const [nearestNotice, setNearestNotice] = useState("");
+  const [popLoading, setPopLoading] = useState(false);
+  const [popInfo, setPopInfo] = useState(null);
+  const [popRadius, setPopRadius] = useState("500");
 
   useEscapeKey(showCreate, () => setShowCreate(false));
   useEscapeKey(Boolean(selectedIncident), () => setSelectedIncident(null));
+
+  const handleEstimateFormPopulation = async () => {
+    if (incidentLat === "" || incidentLon === "") {
+      setError("Enter latitude and longitude first to estimate WorldPop population.");
+      return;
+    }
+    setPopLoading(true);
+    setError("");
+    try {
+      const est = await estimatePopulation({
+        latitude: Number(incidentLat),
+        longitude: Number(incidentLon),
+        radius_m: Number(popRadius) || 500,
+      });
+      setPopInfo(est);
+    } catch (err) {
+      setError(err.message || "Failed to estimate WorldPop population");
+    } finally {
+      setPopLoading(false);
+    }
+  };
+
+  const handleEstimateSelectedPopulation = async (radiusM) => {
+    if (!selectedIncident?.dbId) return;
+    setPopLoading(true);
+    setError("");
+    try {
+      const est = await estimatePopulation({
+        incident_id: selectedIncident.dbId,
+        radius_m: Number(radiusM) || 500,
+        save_to_incident: true,
+      });
+      setPopInfo(est);
+      setIncidents((prev) =>
+        prev.map((item) =>
+          item.dbId === selectedIncident.dbId ? { ...item, exposed: est.estimated_population, population: est } : item
+        )
+      );
+      setSelectedIncident((prev) =>
+        prev ? { ...prev, exposed: est.estimated_population, population: est } : prev
+      );
+    } catch (err) {
+      setError(err.message || "Failed to estimate population via WorldPop");
+    } finally {
+      setPopLoading(false);
+    }
+  };
+
+  const loadNearestResources = async (incidentObj, includeLive = false) => {
+    if (!incidentObj?.dbId && (incidentObj?.latitude == null || incidentObj?.longitude == null)) return;
+    setNearestLoading(true);
+    setNearestError("");
+    setNearestNotice("");
+    try {
+      const res = await matchNearestResources({
+        incident_id: incidentObj.dbId,
+        include_live: includeLive,
+        radius_m: 5000,
+        limit: 6,
+      });
+      setNearestResult(res);
+    } catch (err) {
+      setNearestError(err.message || "Failed to match nearest resources");
+    } finally {
+      setNearestLoading(false);
+    }
+  };
+
+  const handleAssignNearestUnit = async (unit) => {
+    if (!selectedIncident?.dbId || !unit?.id) return;
+    setNearestLoading(true);
+    setNearestError("");
+    try {
+      await createResourceAssignment({
+        resource_id: unit.id,
+        incident_id: selectedIncident.dbId,
+        quantity: 1,
+      });
+      const updatedUnitLabel = unit.name;
+      setIncidents((prev) =>
+        prev.map((item) =>
+          item.dbId === selectedIncident.dbId ? { ...item, unit: updatedUnitLabel } : item
+        )
+      );
+      setSelectedIncident((prev) => (prev ? { ...prev, unit: updatedUnitLabel } : prev));
+      setNearestNotice(`Assigned ${unit.resource_code || ""} (${unit.name}) · ${unit.distance_km} km away`);
+      await loadNearestResources(selectedIncident, Boolean(nearestResult?.live_osm_matches?.length));
+    } catch (err) {
+      setNearestError(err.message || "Failed to assign nearest unit");
+    } finally {
+      setNearestLoading(false);
+    }
+  };
+
+  const handleImportLiveOption = async (osmItem) => {
+    setNearestLoading(true);
+    setNearestError("");
+    try {
+      const res = await importOsmResources([osmItem]);
+      setNearestNotice(res.message || `Imported ${osmItem.name} to registry`);
+      await loadNearestResources(selectedIncident, true);
+    } catch (err) {
+      setNearestError(err.message || "Failed to import live resource");
+    } finally {
+      setNearestLoading(false);
+    }
+  };
 
 
   useEffect(() => {
@@ -118,7 +238,13 @@ const [error, setError] = useState("");
         longitude: incident.longitude,
         confidence: incident.confidence == null ? null : Number(incident.confidence),
         affected: incident.affected_people ?? null,
-        time: new Date(incident.created_at).toLocaleString(),
+        exposed: incident.exposed_population ?? null,
+        population: incident.population_estimate,
+        country: incident.country,
+        affectedSource: incident.affected_people_source,
+        sourceRecord: incident,
+        isHistorical: incident.is_historical,
+        time: `${incident.is_historical ? 'Historical · ' : ''}${new Date(incident.occurred_at || incident.created_at).toLocaleString()}`,
         unit: incident.assigned_unit || "Unassigned",
         description: incident.description || "",
         image: incident.image_url || null,
@@ -136,6 +262,9 @@ const [error, setError] = useState("");
   };
 
   fetchIncidents();
+  const interval = setInterval(fetchIncidents, 30000);
+  window.addEventListener("operations:changed", fetchIncidents);
+  return () => { clearInterval(interval); window.removeEventListener("operations:changed", fetchIncidents); };
 }, []);
   
     // FILTER
@@ -227,6 +356,7 @@ const [error, setError] = useState("");
       const data = await createIncidentApi({
         title: `${incidentType} — ${incidentLocation}`,
         type: incidentType,
+        country: incidentCountry,
         severity: manualSeverity,
         status: "Active",
         location: incidentLocation,
@@ -254,6 +384,10 @@ const [error, setError] = useState("");
         longitude: data.incident.longitude,
         confidence: data.incident.confidence == null ? null : Number(data.incident.confidence),
         affected: data.incident.affected_people ?? null,
+        affectedSource: data.incident.affected_people_source,
+        exposed: data.incident.exposed_population ?? null,
+        population: data.incident.population_estimate,
+        country: data.incident.country,
         time: new Date(data.incident.created_at).toLocaleString(),
         unit: data.incident.assigned_unit || "Unassigned",
         description: data.incident.description || "",
@@ -273,6 +407,26 @@ const [error, setError] = useState("");
       setImageFile(null);
       setIncidentLat(""); setIncidentLon(""); setAffectedPeople("");
       setAiResult(null);
+
+      if (newIncident.latitude != null && newIncident.longitude != null) {
+        setSelectedIncident(newIncident);
+        setNearestError("");
+        setNearestNotice(
+          data.nearest_resources?.length
+            ? `Auto-matched ${data.nearest_resources.length} nearby resource(s) for ${newIncident.type}.`
+            : "Incident plotted on map. Click 'Find OSM facilities' to discover nearby facilities."
+        );
+        setNearestResult({
+          target: {
+            incident: data.incident,
+            latitude: Number(newIncident.latitude),
+            longitude: Number(newIncident.longitude),
+            incidentType: newIncident.type,
+          },
+          registry_matches: data.nearest_resources || [],
+          live_osm_matches: [],
+        });
+      }
     } catch (error) {
       console.error("Failed to create incident:", error);
       setError(error.message || "Failed to create incident");
@@ -363,7 +517,7 @@ const [error, setError] = useState("");
   ).length;
 
   const affectedCount = incidents.reduce(
-    (sum, x) => sum + x.affected,
+    (sum, x) => sum + (x.affectedSource === "reported" ? Number(x.affected || 0) : 0),
     0
   );
 
@@ -724,14 +878,29 @@ const [error, setError] = useState("");
                     onClick={async () => {
                       try {
                         const data = await getIncidentById(incident.dbId);
-
-                        setSelectedIncident({
+                        const detailIncident = {
                           ...incident,
+                          sourceRecord: data.incident,
+                          deployments: data.documented_deployments || [],
+                          affected: data.incident.affected_people ?? null,
+                          exposed: data.incident.exposed_population ?? null,
+                          population: data.incident.population_estimate,
+                          country: data.incident.country,
+                          affectedSource: data.incident.affected_people_source,
+                          latitude: data.incident.latitude,
+                          longitude: data.incident.longitude,
                           insights: data.insights?.map((item) => item.insight) || [],
                           recommendation:
                             data.incident.ai_recommendation ||
                             "No recommendation available.",
-                        });
+                        };
+                        setSelectedIncident(detailIncident);
+                        setNearestResult(null);
+                        setNearestError("");
+                        setNearestNotice("");
+                        if (!detailIncident.isHistorical && detailIncident.latitude != null && detailIncident.longitude != null) {
+                          loadNearestResources(detailIncident, false);
+                        }
                       } catch (error) {
                         console.error("Failed to load incident details:", error);
                         setError(error.message || "Failed to load incident details");
@@ -806,6 +975,7 @@ const [error, setError] = useState("");
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
 
               {/* INCIDENT TYPE */}
+              <label className="operation-field">Jurisdiction<select value={incidentCountry} onChange={(event) => setIncidentCountry(event.target.value)}><option value="IN">India</option><option value="US">United States</option></select></label>
               <div>
 
                 <label className="text-[9px] tracking-wider text-slate-500">
@@ -821,21 +991,14 @@ const [error, setError] = useState("");
                   }
                   className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 px-3 py-3 text-xs text-white outline-none focus:border-cyan-400/30"
                 >
-                  <option value="Flood">
-                    Flood
-                  </option>
-
-                  <option value="Structural">
-                    Structural Damage
-                  </option>
-
-                  <option value="Infrastructure">
-                    Infrastructure
-                  </option>
-
-                  <option value="Shelter">
-                    Shelter
-                  </option>
+                  <option value="Flood">Flood</option>
+                  <option value="Fire">Fire</option>
+                  <option value="Cyclone">Cyclone</option>
+                  <option value="Earthquake">Earthquake</option>
+                  <option value="Structural">Structural Damage</option>
+                  <option value="Infrastructure">Infrastructure</option>
+                  <option value="Shelter">Shelter</option>
+                  <option value="Medical">Medical Emergency</option>
                 </select>
 
               </div>
@@ -864,11 +1027,33 @@ const [error, setError] = useState("");
 
               <div className="grid grid-cols-2 gap-3">
                 <label>Reported severity<select value={manualSeverity} onChange={e => setManualSeverity(e.target.value)} className="w-full p-2"><option>LOW</option><option>MEDIUM</option><option>HIGH</option></select></label>
-                <label>People affected (leave unknown blank)<input type="number" min="0" value={affectedPeople} onChange={e => setAffectedPeople(e.target.value)} className="w-full p-2" /></label>
+                <div>
+                  <label>Reported people affected (optional)<input type="number" min="0" value={affectedPeople} onChange={e => setAffectedPeople(e.target.value)} className="w-full p-2" /></label>
+                </div>
                 <label>Latitude<input type="number" min="-90" max="90" step="any" value={incidentLat} onChange={e => setIncidentLat(e.target.value)} className="w-full p-2" /></label>
                 <label>Longitude<input type="number" min="-180" max="180" step="any" value={incidentLon} onChange={e => setIncidentLon(e.target.value)} className="w-full p-2" /></label>
               </div>
-              <p className="text-sm">Manual observation. No AI confidence or population estimate is inferred from this upload. Coordinates are required for map display and routing.</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <select value={popRadius} onChange={(e) => setPopRadius(e.target.value)} className="rounded border border-white/10 bg-black/20 px-2 py-1.5 text-xs">
+                  <option value="500">500 m radius</option>
+                  <option value="1000">1 km radius</option>
+                  <option value="2000">2 km radius</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={popLoading || incidentLat === "" || incidentLon === ""}
+                  onClick={handleEstimateFormPopulation}
+                  className="rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-400/20 disabled:opacity-50"
+                >
+                  {popLoading ? "Querying WorldPop…" : "Estimate population via WorldPop"}
+                </button>
+                {popInfo && (
+                  <span className="text-[11px] text-slate-400">
+                    ~{Number(popInfo.estimated_population).toLocaleString()} residents · {popInfo.area_km2} km² ({popInfo.data_source})
+                  </span>
+                )}
+              </div>
+              <p className="text-sm">Reported affected people and the residential population baseline are separate. Coordinates support map display, population lookup, and routing; the Response Assistant can help resolve a location.</p>
               {/* DESCRIPTION */}
               <div>
 
@@ -931,7 +1116,7 @@ const [error, setError] = useState("");
 
                   <div className="relative mt-2 overflow-hidden rounded-xl border border-cyan-400/20">
 
-                    <img
+                    <EvidenceImage
                       src={imagePreview}
                       alt="Incident evidence"
                       className="h-56 w-full object-cover"
@@ -1156,7 +1341,7 @@ const [error, setError] = useState("");
 
                 <div className="overflow-hidden rounded-xl border border-red-400/20">
 
-                  <img
+                  <EvidenceImage
                     src={selectedIncident.image}
                     alt={selectedIncident.title}
                     className="h-52 w-full object-cover"
@@ -1199,6 +1384,8 @@ const [error, setError] = useState("");
               </div>
 
 
+              <IncidentSources incident={selectedIncident.sourceRecord} deployments={selectedIncident.deployments} />
+
               {/* METRICS */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
 
@@ -1215,12 +1402,30 @@ const [error, setError] = useState("");
 
                 <div className="rounded-lg border border-white/10 p-3">
                   <p className="text-[8px] text-slate-500">
-                    PEOPLE AFFECTED
+                    REPORTED PEOPLE AFFECTED
                   </p>
 
                   <p className="mt-1 text-lg font-semibold">
                     {selectedIncident.affected == null ? "Unknown" : selectedIncident.affected.toLocaleString()}
                   </p>
+                  <p className="mt-2 text-xs text-slate-500">Population exposure baseline: {selectedIncident.exposed == null ? "Not estimated" : `~${Number(selectedIncident.exposed).toLocaleString()} residents`}</p>
+                  {selectedIncident.affectedSource === "legacy_unverified" && <p className="text-xs text-slate-500">Legacy affected count: verification needed.</p>}
+
+                  {selectedIncident.latitude != null && selectedIncident.longitude != null && (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {[500, 1000, 2000].map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          disabled={popLoading}
+                          onClick={() => handleEstimateSelectedPopulation(r)}
+                          className="rounded border border-cyan-400/25 bg-cyan-400/10 px-1.5 py-0.5 text-[9px] text-cyan-300 hover:bg-cyan-400/20 disabled:opacity-50"
+                        >
+                          {r >= 1000 ? `${r / 1000}km` : `${r}m`} WorldPop
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
 
@@ -1292,7 +1497,7 @@ const [error, setError] = useState("");
               </div>
 
 
-              {/* RECOMMENDATION */}
+              {/* RECOMMENDED ACTION */}
               <div className="rounded-xl border border-cyan-400/20 bg-cyan-400/5 p-4">
 
                 <p className="text-[9px] tracking-wider text-cyan-400">
@@ -1300,66 +1505,124 @@ const [error, setError] = useState("");
                 </p>
 
                 <p className="mt-2 text-xs text-slate-300">
-                  {selectedIncident.recommendation}
+                  {selectedIncident.isHistorical ? 'Historical review only. Compare the original incident reports, xBD human annotations, and saved model results. Do not dispatch based on archived activity.' : selectedIncident.recommendation}
                 </p>
 
               </div>
 
+              {selectedIncident.isHistorical
+                ? <button type="button" className="operations-btn operations-btn-primary" onClick={() => navigate(`/reports?incident=${encodeURIComponent(selectedIncident.dbId)}`)}>Open historical reports</button>
+                : <button type="button" className="operations-btn operations-btn-primary" onClick={() => navigate(`/assistant?incident=${encodeURIComponent(selectedIncident.dbId)}`)}><BrainCircuit size={15} />Assess with Response Assistant</button>}
 
-              {/* TIMELINE */}
-              <div>
-
-                <p className="mb-3 text-[9px] tracking-wider text-cyan-400">
-                  INCIDENT TIMELINE
-                </p>
-
-
-                <div className="space-y-3">
-
-                  <div className="flex gap-3">
-
-                    <Clock
-                      size={14}
-                      className="mt-0.5 text-cyan-400"
-                    />
-
-                    <div>
-                      <p className="text-[10px]">
-                        Incident detected
-                      </p>
-
-                      <p className="text-[9px] text-slate-500">
-                        AI monitoring system
-                      </p>
-                    </div>
-
+              {/* NEAREST MATCHING RESOURCES BY INCIDENT TYPE */}
+              {!selectedIncident.isHistorical && <div className="rounded-xl border border-cyan-400/20 bg-cyan-400/[0.03] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Navigation size={15} className="text-cyan-400" />
+                    <p className="text-[10px] font-semibold tracking-wider text-cyan-400">
+                      NEAREST RESOURCES FOR {String(selectedIncident.type || "INCIDENT").toUpperCase()}
+                    </p>
                   </div>
-
-
-                  <div className="flex gap-3">
-
-                    <Users
-                      size={14}
-                      className="mt-0.5 text-cyan-400"
-                    />
-
-                    <div>
-
-                      <p className="text-[10px]">
-                        {selectedIncident.unit} assigned
-                      </p>
-
-                      <p className="text-[9px] text-slate-500">
-                        Response coordination
-                      </p>
-
-                    </div>
-
+                  <div className="flex items-center gap-2">
+                    {selectedIncident.latitude != null && selectedIncident.longitude != null && (
+                      <button
+                        type="button"
+                        onClick={() => loadNearestResources(selectedIncident, true)}
+                        disabled={nearestLoading}
+                        className="flex items-center gap-1.5 rounded-md border border-cyan-400/30 bg-cyan-400/10 px-2.5 py-1.5 text-[10px] font-medium text-cyan-300 hover:bg-cyan-400/20 disabled:opacity-50"
+                      >
+                        <Globe size={12} />
+                        {nearestLoading ? "Fetching..." : "Find OSM facilities"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/map?incident=${encodeURIComponent(selectedIncident.dbId)}`)}
+                      className="rounded-md border border-white/15 px-2.5 py-1.5 text-[10px] text-slate-300 hover:bg-white/5"
+                    >
+                      Open Map
+                    </button>
                   </div>
-
                 </div>
 
+                {nearestError && (
+                  <p className="mt-2 text-[11px] text-red-400">{nearestError}</p>
+                )}
+                {nearestNotice && (
+                  <p className="mt-2 text-[11px] text-emerald-400">{nearestNotice}</p>
+                )}
+
+                {selectedIncident.latitude == null || selectedIncident.longitude == null ? (
+                  <p className="mt-2 text-[11px] text-slate-500">
+                    Add WGS84 latitude and longitude to map this incident and compute nearest matching resources.
+                  </p>
+                ) : (
+                  <div className="mt-3 space-y-2">
+                    {(nearestResult?.registry_matches || []).map((resItem) => (
+                      <div
+                        key={resItem.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/20 p-2.5"
+                      >
+                        <div>
+                          <p className="text-xs font-medium">
+                            {resItem.resource_code} · {resItem.name}{" "}
+                            <span className="text-[10px] text-cyan-400">({resItem.distance_km} km)</span>
+                          </p>
+                          <p className="mt-0.5 text-[10px] text-slate-400">
+                            {resItem.match_reason} · {resItem.available_quantity} unit(s) free
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={nearestLoading}
+                          onClick={() => handleAssignNearestUnit(resItem)}
+                          className="rounded-md bg-cyan-400 px-3 py-1.5 text-[10px] font-semibold text-black hover:bg-cyan-300 disabled:opacity-50"
+                        >
+                          Assign Unit
+                        </button>
+                      </div>
+                    ))}
+
+                    {(nearestResult?.live_osm_matches || []).slice(0, 4).map((osmItem) => (
+                      <div
+                        key={osmItem.osm_id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-cyan-400/25 bg-black/15 p-2.5"
+                      >
+                        <div>
+                          <p className="text-xs font-medium">
+                            {osmItem.name}{" "}
+                            <span className="text-[10px] text-cyan-400">({osmItem.distance_km} km · OSM facility)</span>
+                          </p>
+                          <p className="mt-0.5 text-[10px] text-slate-400">
+                            {osmItem.type} · {osmItem.match_reason}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={nearestLoading}
+                          onClick={() => handleImportLiveOption(osmItem)}
+                          className="rounded-md border border-cyan-400/30 bg-cyan-400/10 px-2.5 py-1.5 text-[10px] font-medium text-cyan-300 hover:bg-cyan-400/20 disabled:opacity-50"
+                        >
+                          Import & Map
+                        </button>
+                      </div>
+                    ))}
+
+                    {!nearestLoading &&
+                      !(nearestResult?.registry_matches?.length) &&
+                      !(nearestResult?.live_osm_matches?.length) && (
+                        <p className="text-[11px] text-slate-400">
+                          No available located registry unit matched yet. Click Find OSM facilities to discover real nearby facilities.
+                        </p>
+                      )}
+                  </div>
+                )}
               </div>
+
+
+              }
+              {selectedIncident.isHistorical && <button type="button" className="operations-btn" onClick={() => navigate(`/map?incident=${encodeURIComponent(selectedIncident.dbId)}`)}>View satellite sample on map</button>}
+              <IncidentTimeline key={selectedIncident.dbId} incidentId={selectedIncident.dbId} />
 
             </div>
 

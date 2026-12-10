@@ -1,7 +1,9 @@
 import { useState } from "react";
+import { useSearchParams, Link } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { coordinates } from "../utils/coordinates";
 import OperationalMap from "../components/OperationalMap";
+import FeedFreshness from "../components/FeedFreshness";
 import useOperations from "../hooks/useOperations";
 import { planRoute } from "../api/routes";
 import "../components/operations.css";
@@ -9,12 +11,13 @@ import "../components/operations.css";
 const CAN_PLAN_ROLES = ["ADMIN", "INCIDENT_COMMANDER", "RESPONSE_TEAM"];
 
 export default function DisasterMap() {
+  const [params] = useSearchParams();
   const data = useOperations();
   const user = JSON.parse(localStorage.getItem("user") || "null");
   const canPlan = CAN_PLAN_ROLES.includes(user?.role);
 
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(params.get("incident") || "");
   const [unit, setUnit] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -97,6 +100,7 @@ export default function DisasterMap() {
               Georeferenced damage footprints, located units, and advisory road-network corridors.
             </p>
           </div>
+          <Link className="operations-btn" to={selected ? `/assistant?incident=${encodeURIComponent(selected)}` : "/assistant"}>Open Response Assistant →</Link>
         </header>
 
         {(error || data.errors.length > 0) && (
@@ -110,11 +114,13 @@ export default function DisasterMap() {
           </div>
         )}
 
+        <FeedFreshness feeds={data.feedStatus} />
         <div className="map-layout">
           <OperationalMap
             {...data}
             incidents={visible}
             focus={incident ? coordinates(incident) : null}
+            title={incident?.location || "India + United States response view"}
             onSelectIncident={(inc) => setSelected(String(inc.id))}
           />
 
@@ -161,10 +167,10 @@ export default function DisasterMap() {
               <button
                 type="button"
                 className="action-button"
-                disabled={busy || !incident || !coordinates(incident) || !resource}
+                disabled={busy || !incident || incident.is_historical || !coordinates(incident) || !resource}
                 onClick={route}
               >
-                {busy ? "Computing road route…" : "Plan and save route"}
+                {incident?.is_historical ? 'Historical case — no live dispatch route' : busy ? "Computing road route…" : "Plan and save route"}
               </button>
             ) : (
               <div className="operation-caveat" role="note">
